@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-setlocal EnableDelayedExpansion
+setlocal
 title AI 席位管家 — 本地管理平台
 
 cd /d "%~dp0"
@@ -56,7 +56,7 @@ set "PORT=3845"
 set "APP_URL=http://127.0.0.1:%PORT%"
 set "HEALTH_URL=%APP_URL%/api/health"
 
-powershell -NoProfile -Command "try { $r = Invoke-WebRequest -UseBasicParsing -Uri '%HEALTH_URL%' -TimeoutSec 2; if ($r.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }" >nul 2>nul
+node -e "const http=require('node:http');const req=http.get(process.env.HEALTH_URL,{timeout:1500},res=>{let b='';res.on('data',c=>b+=c);res.on('end',()=>{try{process.exit(res.statusCode===200&&JSON.parse(b).ok===true?0:1);}catch{process.exit(1);}});});req.on('error',()=>process.exit(1));req.on('timeout',()=>{req.destroy();process.exit(1);});" >nul 2>nul
 if %errorlevel% equ 0 (
   echo [提示] AI 席位管家已在 %APP_URL% 运行，正在打开浏览器...
   start "" "%APP_URL%"
@@ -66,7 +66,7 @@ if %errorlevel% equ 0 (
 echo [启动] 正在启动 AI 席位管家服务 (%APP_URL%)...
 echo [提示] 保持此窗口开启以维持本地服务运行；关闭窗口即可停止服务。
 
-start "" /b powershell -NoProfile -WindowStyle Hidden -Command "for ($i = 0; $i -lt 60; $i++) { Start-Sleep -Milliseconds 500; try { $r = Invoke-WebRequest -UseBasicParsing -Uri '%HEALTH_URL%' -TimeoutSec 2; if ($r.StatusCode -eq 200) { Start-Process '%APP_URL%'; break } } catch {} }"
+start "" /b node -e "const http=require('node:http');const {spawn}=require('node:child_process');let tries=0;const check=()=>{tries++;const req=http.get(process.env.HEALTH_URL,{timeout:1500},res=>{let b='';res.on('data',c=>b+=c);res.on('end',()=>{try{if(res.statusCode===200&&JSON.parse(b).ok===true){spawn('cmd',['/c','start','',process.env.APP_URL],{detached:true,stdio:'ignore',windowsHide:true}).unref();process.exit(0);}}catch{}retry();});});req.on('error',retry);req.on('timeout',()=>{req.destroy();retry();});};const retry=()=>{if(tries>=60)process.exit(0);setTimeout(check,500);};setTimeout(check,500);"
 
 node dist\server\index.js
 if errorlevel 1 (
