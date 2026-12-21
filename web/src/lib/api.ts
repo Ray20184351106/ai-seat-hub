@@ -4,11 +4,17 @@ import type {
   AutomationTaskDTO,
   AutomationTasksResponse,
   BackupPayloadDTO,
+  BatchImportAccountsRequest,
+  BatchImportAccountsResponse,
   BatchInviteRequest,
   BatchInviteResponse,
   CreateAccountInput,
   CreateSeatMemberInput,
   DashboardSummaryDTO,
+  ExtensionCommandDTO,
+  ExtensionHeartbeatDTO,
+  ExtensionRecentSyncDTO,
+  ExtensionStatusDTO,
   HealthResponse,
   ImportBackupResult,
   MemberListQuery,
@@ -128,6 +134,15 @@ export function createAccount(input: CreateAccountInput): Promise<AccountDTO> {
   });
 }
 
+export function batchImportAccounts(
+  input: BatchImportAccountsRequest,
+): Promise<BatchImportAccountsResponse> {
+  return request<BatchImportAccountsResponse>('/api/accounts/batch-import', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
 export function updateAccount(id: string, input: UpdateAccountInput): Promise<AccountDTO> {
   return request<AccountDTO>(`/api/accounts/${encodeURIComponent(id)}`, {
     method: 'PATCH',
@@ -242,17 +257,37 @@ export function syncAccountSeats(
   });
 }
 
-export function revokeInvite(accountId: string, memberEmail: string): Promise<AutomationTaskDTO> {
+export function revokeInvite(
+  accountId: string,
+  memberEmail: string,
+  options?: { updateLocalLedger?: boolean },
+): Promise<AutomationTaskDTO> {
   return request<AutomationTaskDTO>('/api/automation/revoke-invite', {
     method: 'POST',
-    body: JSON.stringify({ accountId, memberEmail }),
+    body: JSON.stringify({
+      accountId,
+      memberEmail,
+      ...(options?.updateLocalLedger !== undefined
+        ? { updateLocalLedger: options.updateLocalLedger }
+        : {}),
+    }),
   });
 }
 
-export function removeMember(accountId: string, memberEmail: string): Promise<AutomationTaskDTO> {
+export function removeMember(
+  accountId: string,
+  memberEmail: string,
+  options?: { updateLocalLedger?: boolean },
+): Promise<AutomationTaskDTO> {
   return request<AutomationTaskDTO>('/api/automation/remove-member', {
     method: 'POST',
-    body: JSON.stringify({ accountId, memberEmail }),
+    body: JSON.stringify({
+      accountId,
+      memberEmail,
+      ...(options?.updateLocalLedger !== undefined
+        ? { updateLocalLedger: options.updateLocalLedger }
+        : {}),
+    }),
   });
 }
 
@@ -279,6 +314,9 @@ export function cancelAutomationTask(taskId: string): Promise<AutomationTaskDTO>
 export interface AutomationSseHandlers {
   onSnapshot?: (tasks: AutomationTaskDTO[]) => void;
   onTaskUpdate?: (task: AutomationTaskDTO) => void;
+  onExtensionSync?: (payload: ExtensionRecentSyncDTO) => void;
+  onExtensionCommand?: (payload: ExtensionCommandDTO) => void;
+  onExtensionHeartbeat?: (payload: ExtensionHeartbeatDTO) => void;
   onOpen?: () => void;
   onError?: (event: Event) => void;
 }
@@ -319,6 +357,51 @@ export function subscribeAutomationEvents(handlers: AutomationSseHandlers): () =
     }
   };
 
+  const handleExtensionSyncPayload = (raw: string) => {
+    try {
+      const parsed = JSON.parse(raw) as
+        | ExtensionRecentSyncDTO
+        | { payload?: ExtensionRecentSyncDTO };
+      if (parsed && 'payload' in parsed && parsed.payload) {
+        handlers.onExtensionSync?.(parsed.payload);
+      } else if (parsed && 'accountId' in parsed) {
+        handlers.onExtensionSync?.(parsed as ExtensionRecentSyncDTO);
+      }
+    } catch {
+      // Ignore malformed SSE frame
+    }
+  };
+
+  const handleExtensionCommandPayload = (raw: string) => {
+    try {
+      const parsed = JSON.parse(raw) as
+        | ExtensionCommandDTO
+        | { payload?: ExtensionCommandDTO };
+      if (parsed && 'payload' in parsed && parsed.payload) {
+        handlers.onExtensionCommand?.(parsed.payload);
+      } else if (parsed && 'id' in parsed) {
+        handlers.onExtensionCommand?.(parsed as ExtensionCommandDTO);
+      }
+    } catch {
+      // Ignore malformed SSE frame
+    }
+  };
+
+  const handleExtensionHeartbeatPayload = (raw: string) => {
+    try {
+      const parsed = JSON.parse(raw) as
+        | ExtensionHeartbeatDTO
+        | { payload?: ExtensionHeartbeatDTO };
+      if (parsed && 'payload' in parsed && parsed.payload) {
+        handlers.onExtensionHeartbeat?.(parsed.payload);
+      } else if (parsed && 'lastHeartbeatAt' in parsed) {
+        handlers.onExtensionHeartbeat?.(parsed as ExtensionHeartbeatDTO);
+      }
+    } catch {
+      // Ignore malformed SSE frame
+    }
+  };
+
   source.addEventListener('snapshot', (ev) => {
     handleSnapshotPayload((ev as MessageEvent<string>).data);
   });
@@ -327,17 +410,36 @@ export function subscribeAutomationEvents(handlers: AutomationSseHandlers): () =
     handleTaskUpdatePayload((ev as MessageEvent<string>).data);
   });
 
+  source.addEventListener('extension_sync', (ev) => {
+    handleExtensionSyncPayload((ev as MessageEvent<string>).data);
+  });
+
+  source.addEventListener('extension_command', (ev) => {
+    handleExtensionCommandPayload((ev as MessageEvent<string>).data);
+  });
+
+  source.addEventListener('extension_heartbeat', (ev) => {
+    handleExtensionHeartbeatPayload((ev as MessageEvent<string>).data);
+  });
+
   source.onmessage = (ev) => {
     try {
       const parsed = JSON.parse(ev.data) as {
         type?: string;
         tasks?: AutomationTaskDTO[];
         task?: AutomationTaskDTO;
+        payload?: ExtensionRecentSyncDTO | ExtensionCommandDTO | ExtensionHeartbeatDTO;
       };
       if (parsed.type === 'snapshot' && Array.isArray(parsed.tasks)) {
         handlers.onSnapshot?.(parsed.tasks);
       } else if (parsed.type === 'task_update' && parsed.task) {
         handlers.onTaskUpdate?.(parsed.task);
+      } else if (parsed.type === 'extension_sync' && parsed.payload) {
+        handlers.onExtensionSync?.(parsed.payload as ExtensionRecentSyncDTO);
+      } else if (parsed.type === 'extension_command' && parsed.payload) {
+        handlers.onExtensionCommand?.(parsed.payload as ExtensionCommandDTO);
+      } else if (parsed.type === 'extension_heartbeat' && parsed.payload) {
+        handlers.onExtensionHeartbeat?.(parsed.payload as ExtensionHeartbeatDTO);
       }
     } catch {
       // Ignore non-JSON keepalive comments/messages
@@ -355,6 +457,29 @@ export function subscribeAutomationEvents(handlers: AutomationSseHandlers): () =
   return () => {
     source.close();
   };
+}
+
+// ==================== Chrome Extension Bridge ====================
+
+export function getExtensionStatus(): Promise<ExtensionStatusDTO> {
+  return request<ExtensionStatusDTO>('/api/extension/status');
+}
+
+export function ackExtensionCommand(
+  commandId: string,
+  status: 'completed' | 'dismissed',
+  note?: string,
+): Promise<ExtensionCommandDTO> {
+  return request<ExtensionCommandDTO>(
+    `/api/extension/commands/${encodeURIComponent(commandId)}/ack`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        status,
+        ...(note !== undefined ? { note } : {}),
+      }),
+    },
+  );
 }
 
 // ==================== Backup ====================
@@ -376,6 +501,7 @@ export const api = {
   listAccounts,
   getAccount,
   createAccount,
+  batchImportAccounts,
   updateAccount,
   deleteAccount,
   revealPassword,
@@ -395,6 +521,8 @@ export const api = {
   continueAutomationTask,
   cancelAutomationTask,
   subscribeAutomationEvents,
+  getExtensionStatus,
+  ackExtensionCommand,
   exportBackup,
   importBackup,
 };

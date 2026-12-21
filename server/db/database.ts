@@ -214,9 +214,10 @@ function mapAccountRow(
   members?: SeatMemberDTO[],
 ): AccountDTO {
   const isSeatHost = Number(row.is_seat_host) === 1;
-  const seatLimit = Math.max(0, Number(row.seat_limit ?? 0));
+  const seatLimit = Math.max(0, Math.floor(Number(row.seat_limit ?? 0)));
+  const reservedSeats = Math.max(0, Math.floor(Number(row.reserved_seats ?? 0)));
   const freeSeatCount = isSeatHost
-    ? Math.max(0, seatLimit - activeSeatCount - pendingSeatCount)
+    ? Math.max(0, seatLimit - activeSeatCount - pendingSeatCount - reservedSeats)
     : 0;
 
   const dto: AccountDTO = {
@@ -236,6 +237,7 @@ function mapAccountRow(
     expireAt:
       row.expire_at === null || row.expire_at === undefined ? null : String(row.expire_at),
     seatLimit,
+    reservedSeats,
     preventOverage: Number(row.prevent_overage) !== 0,
     proxyUrl:
       row.proxy_url === null || row.proxy_url === undefined ? null : String(row.proxy_url),
@@ -328,6 +330,7 @@ export class AppDatabase {
         status TEXT NOT NULL DEFAULT 'active',
         expire_at TEXT,
         seat_limit INTEGER NOT NULL DEFAULT 0,
+        reserved_seats INTEGER NOT NULL DEFAULT 0,
         prevent_overage INTEGER NOT NULL DEFAULT 1,
         proxy_url TEXT,
         profile_dir TEXT NOT NULL,
@@ -385,6 +388,16 @@ export class AppDatabase {
       CREATE INDEX IF NOT EXISTS idx_automation_logs_created ON automation_logs(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_automation_logs_account ON automation_logs(account_id);
     `);
+
+    this.ensureMigrations();
+  }
+
+  private ensureMigrations(): void {
+    const columns = this.db.prepare('PRAGMA table_info(accounts)').all() as RawRow[];
+    const hasReservedSeats = columns.some((col) => String(col.name) === 'reserved_seats');
+    if (!hasReservedSeats) {
+      this.db.exec('ALTER TABLE accounts ADD COLUMN reserved_seats INTEGER NOT NULL DEFAULT 0;');
+    }
   }
 
   public close(): void {
@@ -639,6 +652,8 @@ export class AppDatabase {
       input.seatLimit !== undefined
         ? Math.max(0, Math.floor(input.seatLimit))
         : defaultSeatLimit(input.planType, isSeatHost);
+    const reservedSeats =
+      input.reservedSeats !== undefined ? Math.max(0, Math.floor(input.reservedSeats)) : 0;
     const alias = input.alias && input.alias.trim().length > 0 ? input.alias.trim() : email;
     const status: AccountStatus = input.status ?? 'active';
     const preventOverage = input.preventOverage !== undefined ? input.preventOverage : true;
@@ -659,12 +674,12 @@ export class AppDatabase {
         INSERT INTO accounts (
           id, provider, plan_type, is_seat_host, email, alias,
           password_enc, recovery_email, totp_secret_enc, status, expire_at,
-          seat_limit, prevent_overage, proxy_url, profile_dir,
+          seat_limit, reserved_seats, prevent_overage, proxy_url, profile_dir,
           session_status, last_synced_at, tags_json, notes, created_at, updated_at
         ) VALUES (
           ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?,
-          ?, ?, ?, ?,
+          ?, ?, ?, ?, ?,
           'unknown', NULL, ?, ?, ?, ?
         )
       `,
@@ -682,6 +697,7 @@ export class AppDatabase {
         status,
         normalizeDateString(input.expireAt),
         seatLimit,
+        reservedSeats,
         preventOverage ? 1 : 0,
         normalizeOptionalString(input.proxyUrl),
         profileDir,
@@ -759,7 +775,12 @@ export class AppDatabase {
     const seatLimit =
       input.seatLimit !== undefined
         ? Math.max(0, Math.floor(input.seatLimit))
-        : Number(existing.seat_limit ?? 0);
+        : Math.max(0, Math.floor(Number(existing.seat_limit ?? 0)));
+
+    const reservedSeats =
+      input.reservedSeats !== undefined
+        ? Math.max(0, Math.floor(input.reservedSeats))
+        : Math.max(0, Math.floor(Number(existing.reserved_seats ?? 0)));
 
     const preventOverage =
       input.preventOverage !== undefined
@@ -805,6 +826,7 @@ export class AppDatabase {
             status = ?,
             expire_at = ?,
             seat_limit = ?,
+            reserved_seats = ?,
             prevent_overage = ?,
             proxy_url = ?,
             session_status = ?,
@@ -827,6 +849,7 @@ export class AppDatabase {
         status,
         expireAt,
         seatLimit,
+        reservedSeats,
         preventOverage ? 1 : 0,
         proxyUrl,
         sessionStatus,
@@ -1587,6 +1610,7 @@ export class AppDatabase {
     const scored: ScoredCandidate[] = hosts.map((acc) => {
       const usedSeats = acc.activeSeatCount;
       const pendingSeats = acc.pendingSeatCount;
+      const reservedSeats = acc.reservedSeats;
       const freeSeats = acc.freeSeatCount;
       const hostExpire = extractComparableDate(acc.expireAt);
 
@@ -1596,6 +1620,7 @@ export class AppDatabase {
         !targetExpire || !hostExpire ? true : hostExpire >= targetExpire;
 
       const eligible = !isBlockedStatus && hasEnoughSeats;
+      const reservedNote = reservedSeats > 0 ? `，含暂留不可用 ${reservedSeats} 席` : '';
 
       let reason = '';
       if (acc.status === 'expired') {
@@ -1604,10 +1629,10 @@ export class AppDatabase {
         reason = '主号处于受限状态，暂不可分配';
       } else if (!hasEnoughSeats) {
         reason = acc.preventOverage
-          ? `剩余空位不足（需 ${seatsNeeded} 席，仅剩 ${freeSeats} 席，已开启防超额）`
-          : `剩余空位不足（需 ${seatsNeeded} 席，仅剩 ${freeSeats} 席，继续将超额）`;
+          ? `剩余空位不足（需 ${seatsNeeded} 席，仅剩 ${freeSeats} 席${reservedNote}，已开启防超额）`
+          : `剩余空位不足（需 ${seatsNeeded} 席，仅剩 ${freeSeats} 席${reservedNote}，继续将超额）`;
       } else if (!expireCovers && hostExpire && targetExpire) {
-        reason = `剩余 ${freeSeats} 席可用，但主号到期日（${hostExpire}）早于目标到期日（${targetExpire}）`;
+        reason = `剩余 ${freeSeats} 席可用${reservedNote}，但主号到期日（${hostExpire}）早于目标到期日（${targetExpire}）`;
       } else {
         const sessionLabel =
           acc.sessionStatus === 'ready'
@@ -1616,7 +1641,7 @@ export class AppDatabase {
               ? '需重新登录'
               : '未检测会话';
         const expireLabel = hostExpire ? `主号至 ${hostExpire}` : '未设到期日';
-        reason = `剩余 ${freeSeats} 席可容纳，${sessionLabel}，${expireLabel}`;
+        reason = `剩余 ${freeSeats} 席可容纳${reservedNote}，${sessionLabel}，${expireLabel}`;
       }
 
       const sessionRank =
@@ -1631,6 +1656,7 @@ export class AppDatabase {
           provider: acc.provider,
           planType: acc.planType,
           seatLimit: acc.seatLimit,
+          reservedSeats,
           usedSeats,
           pendingSeats,
           freeSeats,
@@ -1733,7 +1759,8 @@ export class AppDatabase {
         status: String(row.status) as AccountStatus,
         expireAt:
           row.expire_at === null || row.expire_at === undefined ? null : String(row.expire_at),
-        seatLimit: Number(row.seat_limit ?? 0),
+        seatLimit: Math.max(0, Math.floor(Number(row.seat_limit ?? 0))),
+        reservedSeats: Math.max(0, Math.floor(Number(row.reserved_seats ?? 0))),
         preventOverage: Number(row.prevent_overage) !== 0,
         proxyUrl:
           row.proxy_url === null || row.proxy_url === undefined ? null : String(row.proxy_url),
@@ -1800,6 +1827,8 @@ export class AppDatabase {
           entry.seatLimit !== undefined
             ? Math.max(0, Math.floor(entry.seatLimit))
             : defaultSeatLimit(entry.planType, isSeatHost);
+        const reservedSeats =
+          entry.reservedSeats !== undefined ? Math.max(0, Math.floor(entry.reservedSeats)) : 0;
         const alias = entry.alias?.trim() || email;
         const tagsJson = JSON.stringify(normalizeTags(entry.tags));
 
@@ -1819,6 +1848,7 @@ export class AppDatabase {
                   status = ?,
                   expire_at = ?,
                   seat_limit = ?,
+                  reserved_seats = ?,
                   prevent_overage = ?,
                   proxy_url = ?,
                   tags_json = ?,
@@ -1839,6 +1869,7 @@ export class AppDatabase {
               entry.status ?? 'active',
               normalizeDateString(entry.expireAt),
               seatLimit,
+              reservedSeats,
               entry.preventOverage !== false ? 1 : 0,
               normalizeOptionalString(entry.proxyUrl),
               tagsJson,
@@ -1853,12 +1884,12 @@ export class AppDatabase {
               INSERT INTO accounts (
                 id, provider, plan_type, is_seat_host, email, alias,
                 password_enc, recovery_email, totp_secret_enc, status, expire_at,
-                seat_limit, prevent_overage, proxy_url, profile_dir,
+                seat_limit, reserved_seats, prevent_overage, proxy_url, profile_dir,
                 session_status, last_synced_at, tags_json, notes, created_at, updated_at
               ) VALUES (
                 ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?,
-                ?, ?, ?, ?,
+                ?, ?, ?, ?, ?,
                 'unknown', NULL, ?, ?, ?, ?
               )
             `,
@@ -1876,6 +1907,7 @@ export class AppDatabase {
               entry.status ?? 'active',
               normalizeDateString(entry.expireAt),
               seatLimit,
+              reservedSeats,
               entry.preventOverage !== false ? 1 : 0,
               normalizeOptionalString(entry.proxyUrl),
               profileDir,

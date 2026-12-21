@@ -55,6 +55,7 @@ export interface AccountDTO {
   status: AccountStatus;
   expireAt: string | null;
   seatLimit: number;
+  reservedSeats: number;
   preventOverage: boolean;
   proxyUrl: string | null;
   profileDir: string;
@@ -82,6 +83,7 @@ export interface CreateAccountInput {
   status?: AccountStatus;
   expireAt?: string | null;
   seatLimit?: number;
+  reservedSeats?: number;
   preventOverage?: boolean;
   proxyUrl?: string | null;
   tags?: string[];
@@ -110,12 +112,43 @@ export interface UpdateAccountInput {
   status?: AccountStatus;
   expireAt?: string | null;
   seatLimit?: number;
+  reservedSeats?: number;
   preventOverage?: boolean;
   proxyUrl?: string | null;
   sessionStatus?: SessionStatus;
   lastSyncedAt?: string | null;
   tags?: string[];
   notes?: string;
+}
+
+export interface BatchAccountImportItemInput {
+  email: string;
+  password?: string | null;
+  totpSecret?: string | null;
+  recoveryEmail?: string | null;
+  alias?: string | null;
+  notes?: string | null;
+  tags?: string[];
+}
+
+export interface BatchImportAccountsRequest {
+  provider: Provider;
+  planType: PlanType;
+  seatLimit?: number;
+  preventOverage?: boolean;
+  expireAt?: string | null;
+  proxyUrl?: string | null;
+  tags?: string[];
+  duplicateStrategy?: 'skip' | 'update';
+  items: BatchAccountImportItemInput[];
+}
+
+export interface BatchImportAccountsResponse {
+  createdCount: number;
+  updatedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  errors: Array<{ index: number; email: string; reason: string }>;
 }
 
 export interface CreateSeatMemberInput {
@@ -186,6 +219,7 @@ export interface SmartInviteCandidateDTO {
   provider: Provider;
   planType: PlanType;
   seatLimit: number;
+  reservedSeats: number;
   usedSeats: number;
   pendingSeats: number;
   freeSeats: number;
@@ -254,6 +288,8 @@ export interface AutomationTaskDTO {
   waitingReason: string | null;
   logs: AutomationLogEntry[];
   targetEmails: string[];
+  needsExtensionSetup?: boolean;
+  extensionDir?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -315,6 +351,7 @@ export interface BackupAccountEntry {
   status: AccountStatus;
   expireAt: string | null;
   seatLimit: number;
+  reservedSeats?: number;
   preventOverage: boolean;
   proxyUrl: string | null;
   tags: string[];
@@ -359,6 +396,8 @@ export interface HealthResponse {
   version: string;
   timestamp: string;
   dbReady: boolean;
+  browserName?: string;
+  chromeAvailable?: boolean;
   edgeAvailable?: boolean;
 }
 
@@ -371,6 +410,88 @@ export interface AutomationTasksResponse {
   logs: AutomationAuditLogDTO[];
 }
 
+export type ExtensionCommandType = 'invite_members' | 'revoke_invite' | 'remove_member';
+
+export type ExtensionCommandStatus = 'pending' | 'delivered' | 'completed' | 'dismissed';
+
+export interface ExtensionCommandDTO {
+  id: string;
+  accountId: string;
+  accountEmail: string;
+  accountAlias: string;
+  provider: Provider;
+  type: ExtensionCommandType;
+  targetEmails: string[];
+  status: ExtensionCommandStatus;
+  note: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ExtensionSyncRequest {
+  accountId?: string | null;
+  provider: Provider;
+  pageUrl: string;
+  detectedOwnerEmail?: string | null;
+  members: SyncedSeatMemberInput[];
+  seatLimitHint?: number | null;
+  reservedSeatsHint?: number | null;
+  availableSeatsHint?: number | null;
+  source?: 'auto' | 'manual';
+}
+
+export interface ExtensionSyncResponse {
+  ok: true;
+  accountId: string;
+  accountAlias: string;
+  accountEmail: string;
+  activeCount: number;
+  pendingCount: number;
+  removedCount: number;
+  seatLimit?: number;
+  seatLimitUpdated?: boolean;
+  previousSeatLimit?: number | null;
+  reservedSeats?: number;
+  reservedSeatsUpdated?: boolean;
+  lastSyncedAt: string;
+  message: string;
+}
+
+export interface ExtensionRecentSyncDTO {
+  accountId: string;
+  accountAlias: string;
+  provider: Provider;
+  activeCount: number;
+  pendingCount: number;
+  removedCount: number;
+  seatLimit?: number;
+  seatLimitUpdated?: boolean;
+  previousSeatLimit?: number | null;
+  reservedSeats?: number;
+  reservedSeatsUpdated?: boolean;
+  syncedAt: string;
+  source: 'auto' | 'manual';
+}
+
+export interface ExtensionStatusDTO {
+  extensionDir: string;
+  connected: boolean;
+  lastHeartbeatAt: string | null;
+  extensionVersion: string | null;
+  pendingCommandsCount: number;
+  pendingCommands: ExtensionCommandDTO[];
+  recentSyncs: ExtensionRecentSyncDTO[];
+}
+
+export interface ExtensionHeartbeatDTO {
+  connected: boolean;
+  lastHeartbeatAt: string;
+  extensionVersion: string | null;
+}
+
 export type AutomationSseEvent =
   | { type: 'snapshot'; tasks: AutomationTaskDTO[] }
-  | { type: 'task_update'; task: AutomationTaskDTO };
+  | { type: 'task_update'; task: AutomationTaskDTO }
+  | { type: 'extension_sync'; payload: ExtensionRecentSyncDTO }
+  | { type: 'extension_command'; payload: ExtensionCommandDTO }
+  | { type: 'extension_heartbeat'; payload: ExtensionHeartbeatDTO };
