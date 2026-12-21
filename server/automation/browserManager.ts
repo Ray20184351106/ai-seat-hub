@@ -1,7 +1,8 @@
+import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { chromium, type BrowserContext, type Page } from 'playwright-core';
+import { fileURLToPath } from 'node:url';
 import type {
   AccountDTO,
   AutomationActionType,
@@ -12,13 +13,8 @@ import type {
   AutomationTaskStatus,
   BatchInviteItem,
   Provider,
-  SessionStatus,
 } from '../../shared/types.js';
-import {
-  getDb,
-  type AccountSecrets,
-  type AppDatabase,
-} from '../db/database.js';
+import { getDb, type AppDatabase } from '../db/database.js';
 
 export interface ProxyConfig {
   server: string;
@@ -27,58 +23,61 @@ export interface ProxyConfig {
   bypass?: string;
 }
 
-export interface AdapterActionResult {
-  summary: string;
-  sessionStatus?: SessionStatus;
-  syncedAt?: string | null;
-  details?: string;
+export interface BrowserExecutableInfo {
+  kind: 'chrome' | 'edge';
+  name: 'Google Chrome' | 'Microsoft Edge';
+  executablePath: string;
 }
 
-export interface TaskExecutionContext {
-  readonly taskId: string;
-  readonly account: AccountDTO;
-  readonly secrets: AccountSecrets | null;
-  readonly db: AppDatabase;
-  readonly context: BrowserContext;
-  getPage(): Promise<Page>;
-  isCancelled(): boolean;
-  throwIfCancelled(): void;
-  log(level: AutomationLogLevel, message: string): void;
-  setStep(stepMessage: string, level?: AutomationLogLevel): void;
-  waitForUser(reason: string, options?: { markNeedsAuth?: boolean }): Promise<void>;
-  sleep(ms: number): Promise<void>;
+export interface BrowserLaunchPlan {
+  targetUrl: string;
+  stepMessage: string;
+  completedSummary: string;
+  guidanceLog: string;
 }
 
-export interface ProviderAdapter {
+export interface ProviderDirectAdapter {
   readonly provider: Provider;
-  openLogin(ctx: TaskExecutionContext): Promise<AdapterActionResult>;
-  syncSeats(ctx: TaskExecutionContext): Promise<AdapterActionResult>;
-  inviteMembers(ctx: TaskExecutionContext, invites: BatchInviteItem[]): Promise<AdapterActionResult>;
-  revokeInvite(ctx: TaskExecutionContext, memberEmail: string): Promise<AdapterActionResult>;
-  removeMember(ctx: TaskExecutionContext, memberEmail: string): Promise<AdapterActionResult>;
+  buildOpenLoginPlan(account: AccountDTO, browser: BrowserExecutableInfo): BrowserLaunchPlan;
+  buildSyncSeatsPlan(account: AccountDTO, browser: BrowserExecutableInfo): BrowserLaunchPlan;
+  buildInviteMembersPlan(
+    account: AccountDTO,
+    invites: BatchInviteItem[],
+    browser: BrowserExecutableInfo,
+  ): BrowserLaunchPlan;
+  buildRevokeInvitePlan(
+    account: AccountDTO,
+    memberEmail: string,
+    browser: BrowserExecutableInfo,
+  ): BrowserLaunchPlan;
+  buildRemoveMemberPlan(
+    account: AccountDTO,
+    memberEmail: string,
+    browser: BrowserExecutableInfo,
+  ): BrowserLaunchPlan;
 }
 
-export interface BrowserSession {
-  readonly context: BrowserContext;
-  getPage(): Promise<Page>;
-  onUnexpectedClose(listener: () => void): () => void;
-  close(): Promise<void>;
+export interface DetachedLaunchRequest {
+  browser: BrowserExecutableInfo;
+  profileDir: string;
+  targetUrl: string;
+  args: string[];
+  proxy?: ProxyConfig;
+  account: AccountDTO;
 }
 
-export type BrowserSessionLauncher = (
-  account: AccountDTO,
-  profileDir: string,
-  proxy?: ProxyConfig,
-) => Promise<BrowserSession>;
+export type BrowserProcessLauncher = (request: DetachedLaunchRequest) => Promise<void>;
 
 export interface BrowserManagerOptions {
   db?: AppDatabase;
-  /** Fixed inter-task cooldown in ms. Omit to use randomized 2000~3000ms anti-risk interval. */
+  /** Inter-task launch spacing in ms for batch operations. Defaults to 1200ms. */
   interTaskDelayMs?: number;
-  edgeExecutablePath?: string;
+  browserExecutablePath?: string;
+  extensionDir?: string;
   maxRetainedTasks?: number;
-  sessionLauncher?: BrowserSessionLauncher;
-  adapters?: Partial<Record<Provider, ProviderAdapter>>;
+  processLauncher?: BrowserProcessLauncher;
+  browserDetector?: (customPath?: string) => BrowserExecutableInfo | null;
+  adapters?: Partial<Record<Provider, ProviderDirectAdapter>>;
 }
 
 export class TaskCancelledError extends Error {
@@ -114,39 +113,144 @@ const SUPPORTED_PROXY_PROTOCOLS = new Set([
   'socks5h:',
 ]);
 
+const CHROME_REGISTRY_KEYS = [
+  'HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe',
+  'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe',
+];
+
+const DEFAULT_CHROME_SYSTEM_PATHS = [
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+];
+
 const DEFAULT_EDGE_CANDIDATE_PATHS = [
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
   'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
 ];
 
+const DEFAULT_INTER_TASK_DELAY_MS = 1200;
 const MAX_LOGS_PER_TASK = 200;
-const BROWSER_CLOSE_TIMEOUT_MS = 10_000;
+
+function expandWindowsEnvVars(raw: string): string {
+  return raw.replace(/%([^%]+)%/g, (_full, varName: string) => process.env[varName] ?? `%${varName}%`);
+}
+
+function queryWindowsRegistryDefaultValue(registryKey: string): string | null {
+  if (process.platform !== 'win32') {
+    return null;
+  }
+  try {
+    const output = execFileSync('reg.exe', ['query', registryKey, '/ve'], {
+      encoding: 'utf8',
+      timeout: 2000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const match = /REG_(?:EXPAND_SZ|SZ)\s+(.+)$/m.exec(output);
+    if (!match || !match[1]) {
+      return null;
+    }
+    const cleaned = match[1].trim().replace(/^"(.*)"$/, '$1');
+    return cleaned ? expandWindowsEnvVars(cleaned) : null;
+  } catch {
+    return null;
+  }
+}
+
+function fileExistsSafe(filePath: string | null | undefined): filePath is string {
+  if (!filePath || filePath.trim().length === 0) {
+    return false;
+  }
+  try {
+    return fs.existsSync(filePath.trim());
+  } catch {
+    return false;
+  }
+}
+
+function inferBrowserInfoFromPath(executablePath: string): BrowserExecutableInfo {
+  const base = path.basename(executablePath).toLowerCase();
+  if (base.includes('msedge')) {
+    return {
+      kind: 'edge',
+      name: 'Microsoft Edge',
+      executablePath,
+    };
+  }
+  return {
+    kind: 'chrome',
+    name: 'Google Chrome',
+    executablePath,
+  };
+}
 
 /**
- * Detects Microsoft Edge executable path on Windows.
+ * Detects installed Google Chrome executable path on Windows.
+ * Priority:
+ *   1. customPath / CHROME_EXECUTABLE_PATH / BROWSER_EXECUTABLE_PATH (when not msedge)
+ *   2. Windows Registry HKCU / HKLM App Paths\chrome.exe
+ *   3. %LOCALAPPDATA%\Google\Chrome\Bin\chrome.exe, Application\chrome.exe, Program Files paths
  */
-export function detectEdgeExecutablePath(customPath?: string): string | null {
-  const candidates: string[] = [];
-  if (customPath && customPath.trim().length > 0) {
-    candidates.push(customPath.trim());
-  }
-  if (process.env.EDGE_EXECUTABLE_PATH && process.env.EDGE_EXECUTABLE_PATH.trim().length > 0) {
-    candidates.push(process.env.EDGE_EXECUTABLE_PATH.trim());
-  }
-  candidates.push(...DEFAULT_EDGE_CANDIDATE_PATHS);
-  if (process.env.LOCALAPPDATA) {
-    candidates.push(
-      path.join(process.env.LOCALAPPDATA, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-    );
+export function detectChromeExecutablePath(customPath?: string): string | null {
+  const envCandidates: Array<string | undefined> = [
+    customPath,
+    process.env.CHROME_EXECUTABLE_PATH,
+    process.env.BROWSER_EXECUTABLE_PATH,
+  ];
+  for (const candidate of envCandidates) {
+    if (
+      fileExistsSafe(candidate) &&
+      !path.basename(candidate.trim()).toLowerCase().includes('msedge')
+    ) {
+      return candidate.trim();
+    }
   }
 
+  for (const regKey of CHROME_REGISTRY_KEYS) {
+    const regPath = queryWindowsRegistryDefaultValue(regKey);
+    if (fileExistsSafe(regPath)) {
+      return regPath.trim();
+    }
+  }
+
+  const fileCandidates: string[] = [];
+  if (process.env.LOCALAPPDATA) {
+    fileCandidates.push(
+      path.join(process.env.LOCALAPPDATA, 'Google', 'Chrome', 'Bin', 'chrome.exe'),
+      path.join(process.env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    );
+  }
+  fileCandidates.push(...DEFAULT_CHROME_SYSTEM_PATHS);
+
+  for (const candidate of fileCandidates) {
+    if (fileExistsSafe(candidate)) {
+      return candidate;
+    }
+  }
+
+  return null;
+}
+
+export function isChromeAvailable(customPath?: string): boolean {
+  return detectChromeExecutablePath(customPath) !== null;
+}
+
+/**
+ * Detects Microsoft Edge executable path on Windows (fallback & backward compatibility).
+ */
+export function detectEdgeExecutablePath(customPath?: string): string | null {
+  const candidates: Array<string | undefined> = [
+    customPath,
+    process.env.EDGE_EXECUTABLE_PATH,
+    ...DEFAULT_EDGE_CANDIDATE_PATHS,
+    process.env.LOCALAPPDATA
+      ? path.join(process.env.LOCALAPPDATA, 'Microsoft', 'Edge', 'Application', 'msedge.exe')
+      : undefined,
+  ];
+
   for (const candidate of candidates) {
-    try {
-      if (fs.existsSync(candidate)) {
-        return candidate;
-      }
-    } catch {
-      // Ignore inaccessible path
+    if (fileExistsSafe(candidate)) {
+      return candidate.trim();
     }
   }
   return null;
@@ -157,7 +261,42 @@ export function isEdgeAvailable(customPath?: string): boolean {
 }
 
 /**
- * Parses an account-level proxy URL into Playwright's ProxyConfig.
+ * Detects the best available user desktop browser (Google Chrome first, Microsoft Edge fallback).
+ */
+export function detectBrowserExecutable(customPath?: string): BrowserExecutableInfo | null {
+  if (fileExistsSafe(customPath)) {
+    return inferBrowserInfoFromPath(customPath.trim());
+  }
+  if (fileExistsSafe(process.env.CHROME_EXECUTABLE_PATH)) {
+    return inferBrowserInfoFromPath(process.env.CHROME_EXECUTABLE_PATH.trim());
+  }
+  if (fileExistsSafe(process.env.BROWSER_EXECUTABLE_PATH)) {
+    return inferBrowserInfoFromPath(process.env.BROWSER_EXECUTABLE_PATH.trim());
+  }
+
+  const chromePath = detectChromeExecutablePath();
+  if (chromePath) {
+    return {
+      kind: 'chrome',
+      name: 'Google Chrome',
+      executablePath: chromePath,
+    };
+  }
+
+  const edgePath = detectEdgeExecutablePath();
+  if (edgePath) {
+    return {
+      kind: 'edge',
+      name: 'Microsoft Edge',
+      executablePath: edgePath,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Parses an account-level proxy URL into a normalized ProxyConfig.
  * Supports `http://`, `https://`, `socks4://`, `socks5://` (with optional `user:pass@`),
  * as well as bare `host:port`. Returns undefined when blank (inheriting system proxy / TUN).
  */
@@ -227,7 +366,7 @@ export function maskProxyUrl(proxyUrl: string | null | undefined): string | null
 }
 
 /**
- * Resolves an account's isolated Edge profile directory.
+ * Resolves an account's isolated browser user-data directory.
  * Handles both relative folder names and already-absolute paths stored by AppDatabase.
  */
 export function resolveProfileDir(
@@ -245,127 +384,155 @@ export function resolveProfileDir(
 }
 
 /**
- * Launches a visible, isolated Microsoft Edge persistent browser context via playwright-core.
+ * Resolves the local unpacked Chrome extension directory (`<projectRoot>/extension`)
+ * by walking upward from `import.meta.url` to find `package.json`, independent of `process.cwd()`.
  */
-export async function launchEdgePersistentSession(
+export function resolveExtensionDir(): string {
+  let current = path.dirname(fileURLToPath(import.meta.url));
+  for (let i = 0; i < 8; i += 1) {
+    if (fs.existsSync(path.join(current, 'package.json'))) {
+      return path.join(current, 'extension');
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      break;
+    }
+    current = parent;
+  }
+  return path.resolve(process.cwd(), 'extension');
+}
+
+function normalizePathForCompare(rawPath: string): string {
+  return path.resolve(rawPath).replace(/[\\/]+$/, '').toLowerCase();
+}
+
+/**
+ * Read-only check determining whether the local unpacked sync extension (`extensionDir`)
+ * is already installed and enabled in a given Chrome/Edge profile directory.
+ * Inspects `Default/Secure Preferences` first, falling back to `Default/Preferences`.
+ */
+export function isSyncExtensionInstalledInProfile(
   profileDir: string,
-  proxy?: ProxyConfig,
-  customExecutablePath?: string,
-): Promise<BrowserSession> {
-  fs.mkdirSync(profileDir, { recursive: true });
+  extensionDir: string = resolveExtensionDir(),
+): boolean {
+  if (!profileDir || !extensionDir) {
+    return false;
+  }
+  const targetNormalized = normalizePathForCompare(extensionDir);
+  const candidateFiles = [
+    path.join(profileDir, 'Default', 'Secure Preferences'),
+    path.join(profileDir, 'Default', 'Preferences'),
+  ];
 
-  const baseOptions: Parameters<typeof chromium.launchPersistentContext>[1] = {
-    headless: false,
-    viewport: { width: 1280, height: 860 },
-    args: ['--no-first-run', '--no-default-browser-check'],
-    ...(proxy ? { proxy } : {}),
-  };
-
-  let context: BrowserContext;
-  if (customExecutablePath && customExecutablePath.trim().length > 0) {
-    context = await chromium.launchPersistentContext(profileDir, {
-      ...baseOptions,
-      executablePath: customExecutablePath.trim(),
-    });
-  } else {
+  for (const prefPath of candidateFiles) {
     try {
-      context = await chromium.launchPersistentContext(profileDir, {
-        ...baseOptions,
-        channel: 'msedge',
-      });
-    } catch (err) {
-      const detectedPath = detectEdgeExecutablePath();
-      if (!detectedPath) {
-        const message = err instanceof Error ? err.message : String(err);
-        throw new Error(
-          `未能启动本机 Microsoft Edge 浏览器（请确认已安装 Edge）：${message}`,
-        );
+      if (!fs.existsSync(prefPath)) {
+        continue;
       }
-      context = await chromium.launchPersistentContext(profileDir, {
-        ...baseOptions,
-        executablePath: detectedPath,
-      });
+      const raw = fs.readFileSync(prefPath, 'utf8');
+      const parsed = JSON.parse(raw) as {
+        extensions?: {
+          settings?: Record<string, { path?: unknown; state?: unknown }>;
+        };
+      };
+      const settings = parsed?.extensions?.settings;
+      if (!settings || typeof settings !== 'object') {
+        continue;
+      }
+
+      for (const entry of Object.values(settings)) {
+        if (!entry || typeof entry !== 'object' || typeof entry.path !== 'string') {
+          continue;
+        }
+        const entryPath = entry.path.trim();
+        if (!entryPath) {
+          continue;
+        }
+        if (normalizePathForCompare(entryPath) === targetNormalized) {
+          // Chrome stores `state: 0` for explicitly disabled extensions and `1` for enabled.
+          return entry.state !== 0;
+        }
+      }
+    } catch {
+      // Missing file or unreadable/malformed JSON safely falls through
     }
   }
 
-  let closed = false;
-  let intentionalClose = false;
-  let closePromise: Promise<void> | null = null;
-  let currentPage: Page | null = context.pages()[0] ?? null;
-  const closeListeners = new Set<() => void>();
+  return false;
+}
 
-  context.on('close', () => {
-    closed = true;
-    currentPage = null;
-    if (!intentionalClose) {
-      for (const listener of closeListeners) {
-        try {
-          listener();
-        } catch {
-          // Ignore listener failure
-        }
+/**
+ * Builds clean, standard user-mode browser CLI arguments:
+ * - Zero automation flags (`--enable-automation`), zero `--no-sandbox`, zero remote debugging port.
+ * - Strict per-account `--user-data-dir` profile isolation.
+ * - Optional `--proxy-server` (without embedding credentials) or system proxy/TUN inheritance.
+ * - Optional `extraUrls` opened as additional tabs alongside `targetUrl` (e.g. `chrome://extensions`).
+ */
+export function buildBrowserLaunchArgs(
+  profileDir: string,
+  targetUrl: string,
+  proxy?: ProxyConfig,
+  extraUrls?: string[],
+): string[] {
+  const args: string[] = [
+    `--user-data-dir=${profileDir}`,
+    '--no-first-run',
+    '--no-default-browser-check',
+  ];
+
+  if (proxy?.server) {
+    args.push(`--proxy-server=${proxy.server}`);
+  }
+
+  args.push(targetUrl);
+  if (Array.isArray(extraUrls)) {
+    for (const extra of extraUrls) {
+      const trimmed = typeof extra === 'string' ? extra.trim() : '';
+      if (trimmed) {
+        args.push(trimmed);
       }
     }
-  });
+  }
+  return args;
+}
 
-  const getPage = async (): Promise<Page> => {
-    if (closed) {
-      throw new Error('Edge 浏览器窗口已关闭');
-    }
-    if (currentPage && !currentPage.isClosed()) {
-      return currentPage;
-    }
-    const openPages = context.pages().filter((p) => !p.isClosed());
-    if (openPages.length > 0) {
-      currentPage = openPages[openPages.length - 1];
-      return currentPage;
-    }
-    currentPage = await context.newPage();
-    return currentPage;
-  };
+/**
+ * Spawns a normal detached user browser window with isolated profile directory.
+ */
+export async function launchDetachedBrowser(request: DetachedLaunchRequest): Promise<void> {
+  fs.mkdirSync(request.profileDir, { recursive: true });
 
-  const onUnexpectedClose = (listener: () => void): (() => void) => {
-    closeListeners.add(listener);
-    return () => {
-      closeListeners.delete(listener);
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(request.browser.executablePath, request.args, {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: false,
+    });
+
+    let settled = false;
+    const cleanup = () => {
+      child.off('error', onError);
+      child.off('spawn', onSpawn);
     };
-  };
-
-  const close = async (): Promise<void> => {
-    if (closePromise) {
-      return closePromise;
-    }
-    if (closed) {
-      return;
-    }
-    intentionalClose = true;
-    closePromise = (async () => {
-      let timer: ReturnType<typeof setTimeout> | null = null;
-      try {
-        await Promise.race([
-          context.close(),
-          new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, BROWSER_CLOSE_TIMEOUT_MS);
-          }),
-        ]);
-      } catch {
-        // Ignore errors when closing an already terminated browser context
-      } finally {
-        closed = true;
-        if (timer) {
-          clearTimeout(timer);
-        }
+    const onError = (err: Error) => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        reject(new Error(`启动 ${request.browser.name} 失败：${err.message}`));
       }
-    })();
-    return closePromise;
-  };
+    };
+    const onSpawn = () => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        child.unref();
+        resolve();
+      }
+    };
 
-  return {
-    context,
-    getPage,
-    onUnexpectedClose,
-    close,
-  };
+    child.once('error', onError);
+    child.once('spawn', onSpawn);
+  });
 }
 
 type TaskPayload =
@@ -380,16 +547,6 @@ interface InternalTask {
   payload: TaskPayload;
   cancelled: boolean;
   auditLogged: boolean;
-}
-
-type UserWaitOutcome = 'continue' | 'cancel' | 'browser_closed';
-
-interface ActiveExecution {
-  taskId: string;
-  accountId: string;
-  session: BrowserSession | null;
-  resolveUserWait: ((outcome: UserWaitOutcome) => void) | null;
-  abortSleeps: Set<() => void>;
 }
 
 function cloneTaskDto(dto: AutomationTaskDTO): AutomationTaskDTO {
@@ -434,30 +591,33 @@ function normalizeInviteItems(invites: BatchInviteItem[]): BatchInviteItem[] {
 
 export class BrowserAutomationManager {
   private readonly customDb?: AppDatabase;
-  private readonly interTaskDelayMs?: number;
-  private readonly edgeExecutablePath?: string;
+  private readonly interTaskDelayMs: number;
+  private readonly browserExecutablePath?: string;
+  private readonly customExtensionDir?: string;
   private readonly maxRetainedTasks: number;
-  private readonly sessionLauncher?: BrowserSessionLauncher;
-  private readonly adapters = new Map<Provider, ProviderAdapter>();
+  private readonly processLauncher: BrowserProcessLauncher;
+  private readonly browserDetector: (customPath?: string) => BrowserExecutableInfo | null;
+  private readonly adapters = new Map<Provider, ProviderDirectAdapter>();
 
   private readonly tasks = new Map<string, InternalTask>();
   private readonly taskOrder: string[] = [];
   private readonly queue: string[] = [];
-  private readonly activeAccountIds = new Set<string>();
   private readonly listeners = new Set<(event: AutomationSseEvent) => void>();
 
-  private activeExecution: ActiveExecution | null = null;
+  private activeTaskId: string | null = null;
   private queueLoopPromise: Promise<void> | null = null;
-  private lastBrowserClosedAt = 0;
+  private lastLaunchedAt = 0;
   private shuttingDown = false;
   private cooldownAbort: (() => void) | null = null;
 
   constructor(options: BrowserManagerOptions = {}) {
     this.customDb = options.db;
-    this.interTaskDelayMs = options.interTaskDelayMs;
-    this.edgeExecutablePath = options.edgeExecutablePath;
+    this.interTaskDelayMs = Math.max(0, options.interTaskDelayMs ?? DEFAULT_INTER_TASK_DELAY_MS);
+    this.browserExecutablePath = options.browserExecutablePath;
+    this.customExtensionDir = options.extensionDir;
     this.maxRetainedTasks = Math.max(20, options.maxRetainedTasks ?? 100);
-    this.sessionLauncher = options.sessionLauncher;
+    this.processLauncher = options.processLauncher ?? launchDetachedBrowser;
+    this.browserDetector = options.browserDetector ?? detectBrowserExecutable;
 
     if (options.adapters) {
       for (const [provider, adapter] of Object.entries(options.adapters)) {
@@ -468,12 +628,16 @@ export class BrowserAutomationManager {
     }
   }
 
-  public registerAdapter(adapter: ProviderAdapter): void {
+  public registerAdapter(adapter: ProviderDirectAdapter): void {
     this.adapters.set(adapter.provider, adapter);
   }
 
   private getDatabase(): AppDatabase {
     return this.customDb ?? getDb();
+  }
+
+  private getExtensionDir(): string {
+    return this.customExtensionDir ? path.resolve(this.customExtensionDir) : resolveExtensionDir();
   }
 
   public getTasks(): AutomationTaskDTO[] {
@@ -509,7 +673,7 @@ export class BrowserAutomationManager {
       try {
         listener(event);
       } catch {
-        // Never allow a faulty SSE subscriber to break the automation engine
+        // Never allow a faulty SSE subscriber to break the launcher queue
       }
     }
   }
@@ -606,7 +770,6 @@ export class BrowserAutomationManager {
     try {
       db.insertAutomationLog(input);
     } catch {
-      // Fallback with null accountId if account was deleted concurrently
       try {
         db.insertAutomationLog({
           ...input,
@@ -625,7 +788,7 @@ export class BrowserAutomationManager {
     initialStep: string,
   ): AutomationTaskDTO {
     if (this.shuttingDown) {
-      throw new Error('自动化引擎正在关闭，无法提交新任务');
+      throw new Error('浏览器直达服务正在关闭，无法提交新任务');
     }
 
     const db = this.getDatabase();
@@ -633,6 +796,10 @@ export class BrowserAutomationManager {
     if (!account) {
       throw new Error(`账号不存在: ${accountId}`);
     }
+
+    const profileDir = resolveProfileDir(account, db.profilesDir);
+    const extensionDir = this.getExtensionDir();
+    const needsExtensionSetup = !isSyncExtensionInstalledInProfile(profileDir, extensionDir);
 
     const now = new Date().toISOString();
     const id = crypto.randomUUID();
@@ -650,10 +817,12 @@ export class BrowserAutomationManager {
         {
           timestamp: now,
           level: 'info',
-          message: `${initialStep}（队列位置：${this.queue.length + (this.activeExecution ? 2 : 1)}）`,
+          message: `${initialStep}（队列位置：${this.queue.length + (this.activeTaskId ? 2 : 1)}）`,
         },
       ],
       targetEmails: [...targetEmails],
+      needsExtensionSetup,
+      extensionDir,
       createdAt: now,
       updatedAt: now,
     };
@@ -682,7 +851,7 @@ export class BrowserAutomationManager {
       accountId,
       { action: 'open_login' },
       [],
-      '已入队：准备打开独立 Edge 窗口进行登录与会话保存',
+      '已入队：准备打开专属独立 Chrome 窗口直达官网首页',
     );
   }
 
@@ -698,7 +867,7 @@ export class BrowserAutomationManager {
     }
 
     if (uniqueIds.length === 0) {
-      throw new Error('请至少选择一个需要同步席位的账号');
+      throw new Error('请至少选择一个需要打开核对的账号');
     }
 
     const db = this.getDatabase();
@@ -713,7 +882,7 @@ export class BrowserAutomationManager {
         id,
         { action: 'sync_seats' },
         [],
-        '已入队：等待顺序同步车队席位成员',
+        '已入队：准备顺序打开专属独立 Chrome 直达官方成员页核对',
       ),
     );
   }
@@ -732,7 +901,7 @@ export class BrowserAutomationManager {
       accountId,
       { action: 'invite_members', invites: normalized },
       emails,
-      `已入队：准备向 ${emails.length} 个邮箱发送车队邀请`,
+      `已入队：准备打开专属独立 Chrome 直达成员页邀请 ${emails.length} 个邮箱`,
     );
   }
 
@@ -746,7 +915,7 @@ export class BrowserAutomationManager {
       accountId,
       { action: 'revoke_invite', memberEmail: trimmedEmail },
       [trimmedEmail],
-      `已入队：准备撤回 ${trimmedEmail} 的待接受邀请`,
+      `已入队：准备打开专属独立 Chrome 直达成员页撤回 ${trimmedEmail} 的邀请`,
     );
   }
 
@@ -760,34 +929,13 @@ export class BrowserAutomationManager {
       accountId,
       { action: 'remove_member', memberEmail: trimmedEmail },
       [trimmedEmail],
-      `已入队：准备将 ${trimmedEmail} 移出车队席位`,
+      `已入队：准备打开专属独立 Chrome 直达成员页移除 ${trimmedEmail}`,
     );
   }
 
-  public continueTask(taskId: string): boolean {
-    const task = this.tasks.get(taskId);
-    if (!task || task.dto.status !== 'waiting_user') {
-      return false;
-    }
-
-    const active = this.activeExecution;
-    if (!active || active.taskId !== taskId || !active.resolveUserWait) {
-      return false;
-    }
-
-    const resolveWait = active.resolveUserWait;
-    active.resolveUserWait = null;
-
-    this.setTaskState(task, {
-      status: 'running',
-      waitingReason: null,
-      stepMessage: '用户已确认完成验证，正在继续执行...',
-      logLevel: 'info',
-      logMessage: '收到用户继续指令，恢复自动化执行。',
-    });
-
-    resolveWait('continue');
-    return true;
+  public continueTask(_taskId: string): boolean {
+    // Plain Chrome direct-launch mode completes immediately without waiting_user suspension.
+    return false;
   }
 
   public cancelTask(taskId: string): boolean {
@@ -816,37 +964,22 @@ export class BrowserAutomationManager {
         waitingReason: null,
         stepMessage: '任务已由用户在排队阶段取消',
         logLevel: 'warn',
-        logMessage: '任务在排队等待时被取消。',
+        logMessage: '任务在排队等待启动前已被取消。',
       });
       this.persistAuditLog(task);
       return true;
     }
 
-    // Task is currently active (running or waiting_user)
     this.setTaskState(task, {
       status: 'cancelled',
       waitingReason: null,
       stepMessage: '任务已由用户取消',
       logLevel: 'warn',
-      logMessage: '收到取消指令，正在终止任务并关闭 Edge 窗口...',
+      logMessage: '收到取消指令，终止本次窗口直达任务。',
     });
 
-    const active = this.activeExecution;
-    if (active && active.taskId === taskId) {
-      if (this.cooldownAbort) {
-        this.cooldownAbort();
-      }
-      if (active.resolveUserWait) {
-        const resolveWait = active.resolveUserWait;
-        active.resolveUserWait = null;
-        resolveWait('cancel');
-      }
-      for (const abortSleep of [...active.abortSleeps]) {
-        abortSleep();
-      }
-      if (active.session) {
-        void active.session.close();
-      }
+    if (this.activeTaskId === taskId && this.cooldownAbort) {
+      this.cooldownAbort();
     }
 
     return true;
@@ -859,7 +992,6 @@ export class BrowserAutomationManager {
       this.cooldownAbort();
     }
 
-    // Cancel every queued task immediately
     const queuedIds = [...this.queue];
     this.queue.length = 0;
     for (const id of queuedIds) {
@@ -871,15 +1003,14 @@ export class BrowserAutomationManager {
           waitingReason: null,
           stepMessage: '服务关闭，排队任务已终止',
           logLevel: 'warn',
-          logMessage: '服务正在关闭，自动取消排队中的任务。',
+          logMessage: '服务正在关闭，自动取消排队中的直达任务。',
         });
         this.persistAuditLog(task);
       }
     }
 
-    // Cancel currently executing task if any
-    if (this.activeExecution) {
-      this.cancelTask(this.activeExecution.taskId);
+    if (this.activeTaskId) {
+      this.cancelTask(this.activeTaskId);
     }
 
     if (this.queueLoopPromise) {
@@ -887,7 +1018,7 @@ export class BrowserAutomationManager {
       await Promise.race([
         this.queueLoopPromise,
         new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, BROWSER_CLOSE_TIMEOUT_MS + 2000);
+          timer = setTimeout(resolve, 3000);
         }),
       ]);
       if (timer) {
@@ -912,28 +1043,20 @@ export class BrowserAutomationManager {
     });
   }
 
-  private getCooldownDurationMs(): number {
-    if (this.interTaskDelayMs !== undefined) {
-      return Math.max(0, this.interTaskDelayMs);
-    }
-    return 2000 + Math.floor(Math.random() * 1001);
-  }
-
-  private async waitInterTaskCooldown(task: InternalTask): Promise<void> {
-    if (this.lastBrowserClosedAt <= 0) {
+  private async waitInterTaskSpacing(task: InternalTask): Promise<void> {
+    if (this.lastLaunchedAt <= 0 || this.interTaskDelayMs <= 0) {
       return;
     }
-    const targetDelay = this.getCooldownDurationMs();
-    const elapsed = Date.now() - this.lastBrowserClosedAt;
-    const remaining = targetDelay - elapsed;
+    const elapsed = Date.now() - this.lastLaunchedAt;
+    const remaining = this.interTaskDelayMs - elapsed;
     if (remaining <= 0) {
       return;
     }
 
     this.setTaskState(task, {
-      stepMessage: `防风控间隔等待 ${(remaining / 1000).toFixed(1)} 秒后启动下一个 Edge 实例...`,
+      stepMessage: `间隔等待 ${(remaining / 1000).toFixed(1)} 秒后打开下一个独立浏览器窗口...`,
       logLevel: 'info',
-      logMessage: `上一个浏览器刚关闭，等待 ${(remaining / 1000).toFixed(1)} 秒缓冲间隔以防并发风控。`,
+      logMessage: `批量直达缓冲：等待 ${(remaining / 1000).toFixed(1)} 秒避免同时弹出过多窗口。`,
     });
 
     await new Promise<void>((resolve, reject) => {
@@ -965,14 +1088,34 @@ export class BrowserAutomationManager {
     }
   }
 
+  private resolveLaunchPlan(
+    adapter: ProviderDirectAdapter,
+    account: AccountDTO,
+    payload: TaskPayload,
+    browser: BrowserExecutableInfo,
+  ): BrowserLaunchPlan {
+    switch (payload.action) {
+      case 'open_login':
+        return adapter.buildOpenLoginPlan(account, browser);
+      case 'sync_seats':
+        return adapter.buildSyncSeatsPlan(account, browser);
+      case 'invite_members':
+        return adapter.buildInviteMembersPlan(account, payload.invites, browser);
+      case 'revoke_invite':
+        return adapter.buildRevokeInvitePlan(account, payload.memberEmail, browser);
+      case 'remove_member':
+        return adapter.buildRemoveMemberPlan(account, payload.memberEmail, browser);
+    }
+  }
+
   private async executeTask(task: InternalTask): Promise<void> {
     const db = this.getDatabase();
-    const account = db.getAccountById(task.dto.accountId, { includeMembers: true });
+    const account = db.getAccountById(task.dto.accountId, { includeMembers: false });
     if (!account) {
       this.setTaskState(task, {
         status: 'failed',
         waitingReason: null,
-        stepMessage: '目标账号已被删除，无法执行任务',
+        stepMessage: '目标账号已被删除，无法打开专属浏览器窗口',
         logLevel: 'error',
         logMessage: `执行前检查失败：账号 ${task.dto.accountId} 不存在。`,
       });
@@ -980,7 +1123,6 @@ export class BrowserAutomationManager {
       return;
     }
 
-    // Refresh display metadata in case account alias/email changed while queued
     task.dto.accountAlias = account.alias || account.email;
     task.dto.accountEmail = account.email;
     task.dto.provider = account.provider;
@@ -990,136 +1132,114 @@ export class BrowserAutomationManager {
       this.setTaskState(task, {
         status: 'failed',
         waitingReason: null,
-        stepMessage: `未注册平台适配器: ${account.provider}`,
+        stepMessage: `未注册平台直达适配器: ${account.provider}`,
         logLevel: 'error',
-        logMessage: `缺少 provider="${account.provider}" 的自动化适配器。`,
+        logMessage: `缺少 provider="${account.provider}" 的直达 URL 映射适配器。`,
       });
       this.persistAuditLog(task);
       return;
     }
 
-    if (this.activeAccountIds.has(account.id)) {
-      this.setTaskState(task, {
-        status: 'failed',
-        waitingReason: null,
-        stepMessage: '同一账号已存在运行中的 Edge 实例，已拒绝并发启动',
-        logLevel: 'error',
-        logMessage: `并发锁保护触发：账号 ${account.email} 正在运行其他浏览器任务。`,
-      });
-      this.persistAuditLog(task);
-      return;
-    }
-
-    const active: ActiveExecution = {
-      taskId: task.dto.id,
-      accountId: account.id,
-      session: null,
-      resolveUserWait: null,
-      abortSleeps: new Set(),
-    };
-
-    this.activeAccountIds.add(account.id);
-    this.activeExecution = active;
-
-    let sessionOpened = false;
-    let detachUnexpectedClose: (() => void) | null = null;
+    this.activeTaskId = task.dto.id;
 
     try {
       this.setTaskState(task, {
         status: 'running',
         waitingReason: null,
-        stepMessage: '准备启动隔离 Edge 浏览器环境...',
+        stepMessage: '正在检测本机独立 Google Chrome 环境...',
         logLevel: 'info',
-        logMessage: `开始执行任务（${account.provider} / ${account.email}）。`,
+        logMessage: `开始处理直达任务（${account.provider} / ${account.email}）。`,
       });
 
       if (task.cancelled || this.shuttingDown) {
         throw new TaskCancelledError();
       }
 
-      // Enforce 2~3s cooldown between consecutive browser launches
-      await this.waitInterTaskCooldown(task);
+      await this.waitInterTaskSpacing(task);
 
       if (task.cancelled || this.shuttingDown) {
         throw new TaskCancelledError();
+      }
+
+      const browser = this.browserDetector(this.browserExecutablePath);
+      if (!browser) {
+        throw new Error(
+          '未在本机检测到可用的 Google Chrome 或 Microsoft Edge，请先安装 Google Chrome 或配置 CHROME_EXECUTABLE_PATH 环境变量。',
+        );
       }
 
       const proxy = parseProxyConfig(account.proxyUrl);
       const maskedProxy = maskProxyUrl(account.proxyUrl);
       const profileDir = resolveProfileDir(account, db.profilesDir);
+      const extensionDir = this.getExtensionDir();
+      const needsExtensionSetup = !isSyncExtensionInstalledInProfile(profileDir, extensionDir);
+      task.dto.needsExtensionSetup = needsExtensionSetup;
+      task.dto.extensionDir = extensionDir;
+
+      const plan = this.resolveLaunchPlan(adapter, account, task.payload, browser);
+      const extensionsPageUrl =
+        browser.kind === 'edge' ? 'edge://extensions' : 'chrome://extensions';
+      const extraUrls = needsExtensionSetup ? [extensionsPageUrl] : undefined;
+      const launchArgs = buildBrowserLaunchArgs(profileDir, plan.targetUrl, proxy, extraUrls);
+
+      const proxySummary = maskedProxy ? `独立代理 ${maskedProxy}` : '继承系统代理/TUN';
+      this.appendLog(
+        task,
+        'info',
+        `浏览器：${browser.name}（${browser.executablePath}）；隔离目录：${profileDir}；网络：${proxySummary}；目标网址：${plan.targetUrl}`,
+      );
+
+      if (needsExtensionSetup) {
+        this.appendLog(
+          task,
+          'info',
+          `检测到该账号独立目录尚未加载同步插件，已同屏打开 ${extensionsPageUrl}，粘贴路径（${extensionDir}）加载一次后该号永久生效`,
+        );
+      }
+
+      if (proxy && (proxy.username || proxy.password)) {
+        this.appendLog(
+          task,
+          'warn',
+          'Chrome 命令行代理不支持自动填充认证密码，首次访问时请在弹窗输入或改用本机无认证本地代理端口',
+        );
+      }
 
       this.setTaskState(task, {
-        stepMessage: '正在启动专属隔离 Microsoft Edge 窗口...',
-        logLevel: 'info',
-        logMessage: maskedProxy
-          ? `隔离目录：${profileDir}；独立代理：${maskedProxy}`
-          : `隔离目录：${profileDir}；网络：继承系统代理/TUN`,
+        stepMessage: plan.stepMessage,
       });
 
-      const session = this.sessionLauncher
-        ? await this.sessionLauncher(account, profileDir, proxy)
-        : await launchEdgePersistentSession(profileDir, proxy, this.edgeExecutablePath);
+      await this.processLauncher({
+        browser,
+        profileDir,
+        targetUrl: plan.targetUrl,
+        args: launchArgs,
+        proxy,
+        account,
+      });
 
-      active.session = session;
-      sessionOpened = true;
+      this.lastLaunchedAt = Date.now();
 
       if (task.cancelled || this.shuttingDown) {
         throw new TaskCancelledError();
       }
 
-      detachUnexpectedClose = session.onUnexpectedClose(() => {
-        if (active.resolveUserWait) {
-          const resolveWait = active.resolveUserWait;
-          active.resolveUserWait = null;
-          resolveWait('browser_closed');
-        }
-        for (const abortSleep of [...active.abortSleeps]) {
-          abortSleep();
-        }
-      });
-
-      const secrets = db.getAccountSecretsById(account.id);
-      const ctx = this.createExecutionContext(task, account, secrets, db, session, active);
-
-      let result: AdapterActionResult;
-      switch (task.payload.action) {
-        case 'open_login':
-          result = await adapter.openLogin(ctx);
-          break;
-        case 'sync_seats':
-          result = await adapter.syncSeats(ctx);
-          break;
-        case 'invite_members':
-          result = await adapter.inviteMembers(ctx, task.payload.invites);
-          break;
-        case 'revoke_invite':
-          result = await adapter.revokeInvite(ctx, task.payload.memberEmail);
-          break;
-        case 'remove_member':
-          result = await adapter.removeMember(ctx, task.payload.memberEmail);
-          break;
+      const now = new Date().toISOString();
+      try {
+        db.updateAccountSession(account.id, 'ready', now);
+      } catch {
+        // Account might have been removed concurrently
       }
 
-      if (task.cancelled || this.shuttingDown) {
-        throw new TaskCancelledError();
-      }
-
-      if (result.sessionStatus !== undefined) {
-        try {
-          db.updateAccountSession(account.id, result.sessionStatus, result.syncedAt);
-        } catch {
-          // Account might have been removed concurrently
-        }
-      }
-
+      this.appendLog(task, 'info', plan.guidanceLog);
       this.setTaskState(task, {
         status: 'completed',
         waitingReason: null,
-        stepMessage: result.summary,
+        stepMessage: plan.completedSummary,
         logLevel: 'success',
-        logMessage: result.summary,
+        logMessage: plan.completedSummary,
       });
-      this.persistAuditLog(task, result.details);
+      this.persistAuditLog(task);
     } catch (err) {
       if (task.cancelled || err instanceof TaskCancelledError) {
         const cancelMsg =
@@ -1134,156 +1254,19 @@ export class BrowserAutomationManager {
         this.persistAuditLog(task);
       } else {
         const errorMessage = err instanceof Error ? err.message : String(err);
-        if (err instanceof AuthRequiredError) {
-          try {
-            db.updateAccountSession(account.id, 'needs_auth');
-          } catch {
-            // Ignore DB update error
-          }
-        }
-        const extraDetails =
-          err instanceof PlatformOperationError && err.rawPlatformError
-            ? `官方错误原文：${err.rawPlatformError}\n\n${formatLogsAsDetails(task.dto.logs)}`
-            : undefined;
-
         this.setTaskState(task, {
           status: 'failed',
           waitingReason: null,
           stepMessage: errorMessage,
           logLevel: 'error',
-          logMessage: `任务失败：${errorMessage}`,
+          logMessage: `启动独立浏览器失败：${errorMessage}`,
         });
-        this.persistAuditLog(task, extraDetails);
+        this.persistAuditLog(task);
       }
     } finally {
-      if (detachUnexpectedClose) {
-        detachUnexpectedClose();
-      }
-      if (active.session) {
-        await active.session.close();
-      }
-      if (sessionOpened) {
-        this.lastBrowserClosedAt = Date.now();
-      }
-      this.activeAccountIds.delete(account.id);
-      if (this.activeExecution === active) {
-        this.activeExecution = null;
+      if (this.activeTaskId === task.dto.id) {
+        this.activeTaskId = null;
       }
     }
-  }
-
-  private createExecutionContext(
-    task: InternalTask,
-    account: AccountDTO,
-    secrets: AccountSecrets | null,
-    db: AppDatabase,
-    session: BrowserSession,
-    active: ActiveExecution,
-  ): TaskExecutionContext {
-    const isCancelled = () => task.cancelled || this.shuttingDown;
-
-    const throwIfCancelled = () => {
-      if (isCancelled()) {
-        throw new TaskCancelledError();
-      }
-    };
-
-    const log = (level: AutomationLogLevel, message: string) => {
-      this.appendLog(task, level, message);
-      this.emitTaskUpdate(task);
-    };
-
-    const setStep = (stepMessage: string, level: AutomationLogLevel = 'info') => {
-      if (isCancelled()) {
-        return;
-      }
-      this.setTaskState(task, {
-        stepMessage,
-        logLevel: level,
-        logMessage: stepMessage,
-      });
-    };
-
-    const sleep = async (ms: number): Promise<void> => {
-      throwIfCancelled();
-      if (ms <= 0) {
-        return;
-      }
-      await new Promise<void>((resolve, reject) => {
-        const abort = () => {
-          clearTimeout(timer);
-          active.abortSleeps.delete(abort);
-          reject(new TaskCancelledError());
-        };
-        const timer = setTimeout(() => {
-          active.abortSleeps.delete(abort);
-          resolve();
-        }, ms);
-        active.abortSleeps.add(abort);
-      });
-      throwIfCancelled();
-    };
-
-    const waitForUser = async (
-      reason: string,
-      options: { markNeedsAuth?: boolean } = {},
-    ): Promise<void> => {
-      throwIfCancelled();
-
-      if (options.markNeedsAuth) {
-        try {
-          db.updateAccountSession(account.id, 'needs_auth');
-        } catch {
-          // Ignore DB update errors
-        }
-      }
-
-      try {
-        const livePage = await session.getPage();
-        await livePage.bringToFront();
-      } catch {
-        // Best-effort bringToFront
-      }
-
-      this.setTaskState(task, {
-        status: 'waiting_user',
-        waitingReason: reason,
-        stepMessage: reason,
-        logLevel: 'warn',
-        logMessage: `等待人工操作：${reason}`,
-      });
-
-      const outcome = await new Promise<UserWaitOutcome>((resolve) => {
-        if (isCancelled()) {
-          resolve('cancel');
-          return;
-        }
-        active.resolveUserWait = resolve;
-      });
-
-      active.resolveUserWait = null;
-
-      if (outcome === 'cancel' || isCancelled()) {
-        throw new TaskCancelledError('任务已由用户取消');
-      }
-      if (outcome === 'browser_closed') {
-        throw new TaskCancelledError('Edge 浏览器窗口已被手动关闭，任务终止');
-      }
-    };
-
-    return {
-      taskId: task.dto.id,
-      account,
-      secrets,
-      db,
-      context: session.context,
-      getPage: () => session.getPage(),
-      isCancelled,
-      throwIfCancelled,
-      log,
-      setStep,
-      waitForUser,
-      sleep,
-    };
   }
 }

@@ -5,12 +5,18 @@ import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import type { HealthResponse } from '../shared/types.js';
-import { automationService } from './automation/index.js';
+import {
+  automationService,
+  detectBrowserExecutable,
+  isChromeAvailable,
+  isEdgeAvailable,
+} from './automation/index.js';
 import { closeDb, getDb } from './db/database.js';
 import { resolveProjectRoot } from './security/crypto.js';
 import { accountRoutes } from './routes/accounts.js';
 import { automationRoutes } from './routes/automation.js';
 import { backupRoutes } from './routes/backup.js';
+import { extensionRoutes } from './routes/extension.js';
 import { HttpError } from './routes/httpError.js';
 import { memberRoutes } from './routes/members.js';
 
@@ -25,18 +31,6 @@ function readAppVersion(projectRoot: string): string {
     // Fallback to default version
   }
   return '1.0.0';
-}
-
-function detectEdgeAvailable(): boolean {
-  const candidates = [
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  ];
-  const localAppData = process.env.LOCALAPPDATA;
-  if (localAppData) {
-    candidates.push(path.join(localAppData, 'Microsoft', 'Edge', 'Application', 'msedge.exe'));
-  }
-  return candidates.some((filePath) => fs.existsSync(filePath));
 }
 
 export interface CreateServerOptions {
@@ -138,13 +132,17 @@ export async function createServer(options: CreateServerOptions = {}): Promise<F
       dbReady = false;
     }
 
+    const detectedBrowser = detectBrowserExecutable();
+
     return {
       ok: true,
       status: 'ok',
       version: appVersion,
       timestamp: new Date().toISOString(),
       dbReady,
-      edgeAvailable: detectEdgeAvailable(),
+      browserName: detectedBrowser?.name,
+      chromeAvailable: isChromeAvailable(),
+      edgeAvailable: isEdgeAvailable(),
     };
   });
 
@@ -152,6 +150,7 @@ export async function createServer(options: CreateServerOptions = {}): Promise<F
   await app.register(accountRoutes);
   await app.register(memberRoutes);
   await app.register(automationRoutes);
+  await app.register(extensionRoutes);
   await app.register(backupRoutes);
 
   // Serve built frontend static assets when web/dist exists
@@ -201,12 +200,12 @@ export async function startServer(): Promise<FastifyInstance> {
       return;
     }
     shuttingDown = true;
-    console.log(`\n[AI 席位管家] 收到 ${signal} 信号，正在优雅关闭服务与浏览器会话...`);
+    console.log(`\n[AI 席位管家] 收到 ${signal} 信号，正在优雅关闭本地服务...`);
 
     try {
       await automationService.shutdown();
     } catch (err) {
-      console.error('[AI 席位管家] 关闭自动化服务时出现异常:', err);
+      console.error('[AI 席位管家] 停止直达任务队列时出现异常:', err);
     }
 
     try {

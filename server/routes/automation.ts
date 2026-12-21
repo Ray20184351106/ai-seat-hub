@@ -5,7 +5,17 @@ import type {
   AutomationTasksResponse,
 } from '../../shared/types.js';
 import { automationService } from '../automation/index.js';
-import { getAccountById, listAutomationLogs } from '../db/database.js';
+import {
+  deleteSeatMember,
+  getAccountById,
+  getSeatMemberByAccountAndEmail,
+  listAutomationLogs,
+  updateSeatMember,
+} from '../db/database.js';
+import {
+  enqueueExtensionCommand,
+  subscribeExtensionEvents,
+} from './extensionBridge.js';
 import { HttpError, requireNonEmptyString } from './httpError.js';
 
 interface AutomationTasksQuery {
@@ -25,6 +35,7 @@ interface SyncSeatsBody {
 interface MemberActionBody {
   accountId: string;
   memberEmail: string;
+  updateLocalLedger?: boolean;
 }
 
 interface TaskIdParams {
@@ -93,14 +104,23 @@ export const automationRoutes: FastifyPluginAsync = async (app) => {
       reply.raw.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
     };
 
-    const unsubscribe = automationService.subscribe((event: AutomationSseEvent) => {
+    const forwardSseEvent = (event: AutomationSseEvent): void => {
       if (event.type === 'snapshot') {
         initialSnapshotSent = true;
         writeSseEvent('snapshot', event);
       } else if (event.type === 'task_update') {
         writeSseEvent('task_update', event);
+      } else if (event.type === 'extension_sync') {
+        writeSseEvent('extension_sync', event);
+      } else if (event.type === 'extension_command') {
+        writeSseEvent('extension_command', event);
+      } else if (event.type === 'extension_heartbeat') {
+        writeSseEvent('extension_heartbeat', event);
       }
-    });
+    };
+
+    const unsubscribeAutomation = automationService.subscribe(forwardSseEvent);
+    const unsubscribeExtension = subscribeExtensionEvents(forwardSseEvent);
 
     if (!initialSnapshotSent) {
       const snapshotEvent: AutomationSseEvent = {
@@ -117,7 +137,8 @@ export const automationRoutes: FastifyPluginAsync = async (app) => {
       }
       closed = true;
       clearInterval(heartbeat);
-      unsubscribe();
+      unsubscribeAutomation();
+      unsubscribeExtension();
       activeSseClosers.delete(closeGracefully);
     };
 
@@ -143,7 +164,7 @@ export const automationRoutes: FastifyPluginAsync = async (app) => {
     reply.raw.on('error', cleanup);
   });
 
-  // Open visible Edge browser for login / session check
+  // Open dedicated Google Chrome window for login / account access
   app.post<{ Body: OpenLoginBody }>(
     '/api/automation/open-login',
     async (request): Promise<AutomationTaskDTO> => {
@@ -162,7 +183,7 @@ export const automationRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
-  // Sync seats for one or more accounts sequentially
+  // Open official members pages sequentially in dedicated Google Chrome profiles
   app.post<{ Body: SyncSeatsBody }>(
     '/api/automation/sync',
     async (request): Promise<{ tasks: AutomationTaskDTO[] }> => {
@@ -184,7 +205,7 @@ export const automationRoutes: FastifyPluginAsync = async (app) => {
 
       const uniqueIds = Array.from(new Set(rawIds));
       if (uniqueIds.length === 0) {
-        throw new HttpError(400, '请至少选择一个要同步席位的账号', 'EMPTY_ACCOUNT_IDS');
+        throw new HttpError(400, '请至少选择一个要打开独立 Chrome 核对的账号', 'EMPTY_ACCOUNT_IDS');
       }
 
       for (const accountId of uniqueIds) {
@@ -199,7 +220,7 @@ export const automationRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
-  // Revoke a pending invite via Edge automation
+  // Launch dedicated Chrome to official members page for revoking a pending invite, optionally updating local ledger
   app.post<{ Body: MemberActionBody }>(
     '/api/automation/revoke-invite',
     async (request): Promise<AutomationTaskDTO> => {
@@ -215,11 +236,30 @@ export const automationRoutes: FastifyPluginAsync = async (app) => {
         throw new HttpError(404, '未找到指定主号', 'ACCOUNT_NOT_FOUND');
       }
 
-      return automationService.enqueueRevokeInvite(accountId, memberEmail);
+      const task = automationService.enqueueRevokeInvite(accountId, memberEmail);
+
+      if (body.updateLocalLedger !== false) {
+        const existing = getSeatMemberByAccountAndEmail(accountId, memberEmail);
+        if (existing && existing.seatStatus === 'pending') {
+          deleteSeatMember(existing.id);
+        }
+      }
+
+      enqueueExtensionCommand({
+        accountId: account.id,
+        accountEmail: account.email,
+        accountAlias: account.alias,
+        provider: account.provider,
+        type: 'revoke_invite',
+        targetEmails: [memberEmail],
+        note: '平台发起撤回邀请，可在 Chrome 成员页一键高亮定位目标行',
+      });
+
+      return task;
     },
   );
 
-  // Remove an active seat member via Edge automation
+  // Launch dedicated Chrome to official members page for removing a member, optionally updating local ledger
   app.post<{ Body: MemberActionBody }>(
     '/api/automation/remove-member',
     async (request): Promise<AutomationTaskDTO> => {
@@ -235,25 +275,44 @@ export const automationRoutes: FastifyPluginAsync = async (app) => {
         throw new HttpError(404, '未找到指定主号', 'ACCOUNT_NOT_FOUND');
       }
 
-      return automationService.enqueueRemoveMember(accountId, memberEmail);
+      const task = automationService.enqueueRemoveMember(accountId, memberEmail);
+
+      if (body.updateLocalLedger !== false) {
+        const existing = getSeatMemberByAccountAndEmail(accountId, memberEmail);
+        if (existing && existing.seatStatus !== 'removed') {
+          updateSeatMember(existing.id, { seatStatus: 'removed' });
+        }
+      }
+
+      enqueueExtensionCommand({
+        accountId: account.id,
+        accountEmail: account.email,
+        accountAlias: account.alias,
+        provider: account.provider,
+        type: 'remove_member',
+        targetEmails: [memberEmail],
+        note: '平台发起移除成员，可在 Chrome 成员页一键高亮定位目标行',
+      });
+
+      return task;
     },
   );
 
-  // Continue a waiting_user task after user finishes manual login/2FA/verification
+  // Continue a waiting task (kept for backward compatibility)
   app.post<{ Params: TaskIdParams }>(
     '/api/automation/tasks/:taskId/continue',
     async (request): Promise<AutomationTaskDTO> => {
       const { taskId } = request.params;
       const existing = automationService.getTask(taskId);
       if (!existing) {
-        throw new HttpError(404, '未找到指定自动化任务', 'TASK_NOT_FOUND');
+        throw new HttpError(404, '未找到指定 Chrome 直达任务', 'TASK_NOT_FOUND');
       }
 
       const ok = automationService.continueTask(taskId);
       if (!ok) {
         throw new HttpError(
           409,
-          '当前任务未处于等待人工验证状态，无法执行继续操作',
+          '当前任务未处于等待确认状态，无法执行继续操作',
           'TASK_NOT_WAITING',
         );
       }
@@ -262,14 +321,14 @@ export const automationRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
-  // Cancel a queued / running / waiting_user task
+  // Cancel a queued or active task
   app.post<{ Params: TaskIdParams }>(
     '/api/automation/tasks/:taskId/cancel',
     async (request): Promise<AutomationTaskDTO> => {
       const { taskId } = request.params;
       const existing = automationService.getTask(taskId);
       if (!existing) {
-        throw new HttpError(404, '未找到指定自动化任务', 'TASK_NOT_FOUND');
+        throw new HttpError(404, '未找到指定 Chrome 直达任务', 'TASK_NOT_FOUND');
       }
 
       const ok = automationService.cancelTask(taskId);

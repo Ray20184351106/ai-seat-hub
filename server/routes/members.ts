@@ -18,6 +18,7 @@ import {
   updateSeatMember,
   upsertManualMember,
 } from '../db/database.js';
+import { enqueueExtensionCommand } from './extensionBridge.js';
 import {
   HttpError,
   parseOptionalMemberExpiryFilter,
@@ -77,15 +78,13 @@ function deduplicateInvites(items: BatchInviteItem[]): BatchInviteItem[] {
 function buildLedgerUpsertInput(
   item: BatchInviteItem,
   existing: SeatMemberDTO | null,
-  forceManualSource: boolean,
 ): CreateSeatMemberInput {
   const seatStatus = existing?.seatStatus === 'active' ? 'active' : 'pending';
-  const sourceMode = forceManualSource ? 'manual' : (existing?.sourceMode ?? 'manual');
 
   const input: CreateSeatMemberInput = {
     memberEmail: item.email,
     seatStatus,
-    sourceMode,
+    sourceMode: 'manual',
   };
 
   if (existing && existing.seatStatus === 'removed') {
@@ -264,16 +263,23 @@ export const memberRoutes: FastifyPluginAsync = async (app) => {
 
       const currentActive = account.activeSeatCount;
       const currentPending = account.pendingSeatCount;
-      const projectedTotal = currentActive + currentPending + netNewCount;
+      const currentReserved = Math.max(0, account.reservedSeats ?? 0);
+      const occupiedBefore = currentActive + currentPending + currentReserved;
+      const realFreeSeats = Math.max(0, account.seatLimit - occupiedBefore);
+      const projectedTotal = occupiedBefore + netNewCount;
       const exceedsLimit = netNewCount > 0 && projectedTotal > account.seatLimit;
 
       let overageWarning: string | undefined;
       if (exceedsLimit) {
         const overageBy = projectedTotal - account.seatLimit;
+        const reservedSegment =
+          currentReserved > 0
+            ? `、含暂留不可用 ${currentReserved} 席，当前实际可用 ${realFreeSeats} 席`
+            : `，当前实际可用 ${realFreeSeats} 席`;
         if (account.preventOverage && body.allowOverageOverride !== true) {
           throw new HttpError(
             409,
-            `席位防超发保护已拦截：主号「${account.alias}」当前已占 ${currentActive} 席、待接受 ${currentPending} 席，席位上限 ${account.seatLimit} 席，本次拟新增邀请 ${netNewCount} 人（共 ${dedupedInvites.length} 个邮箱），合计将达 ${projectedTotal} 席（超出上限 ${overageBy} 席）。为避免产生额外席位扣费，已阻止发送；如确认承担超额费用，请勾选强制超额继续。`,
+            `席位防超发保护已拦截：主号「${account.alias}」当前已占 ${currentActive} 席、待接受 ${currentPending} 席${reservedSegment}，席位上限 ${account.seatLimit} 席，本次拟新增邀请 ${netNewCount} 人（共 ${dedupedInvites.length} 个邮箱），合计将达 ${projectedTotal} 席（超出上限 ${overageBy} 席）。为避免产生额外席位扣费，已阻止发送；如确认承担超额费用，请勾选强制超额继续。`,
             'SEAT_LIMIT_EXCEEDED',
             {
               accountId: account.id,
@@ -281,6 +287,8 @@ export const memberRoutes: FastifyPluginAsync = async (app) => {
               seatLimit: account.seatLimit,
               activeSeatCount: currentActive,
               pendingSeatCount: currentPending,
+              reservedSeats: currentReserved,
+              realFreeSeats,
               requestedCount: dedupedInvites.length,
               netNewCount,
               projectedTotal,
@@ -289,15 +297,15 @@ export const memberRoutes: FastifyPluginAsync = async (app) => {
           );
         }
 
-        overageWarning = `主号「${account.alias}」席位上限 ${account.seatLimit} 席，本次操作后预计占用 ${projectedTotal} 席（超出 ${overageBy} 席），请注意可能产生的额外席位费用。`;
+        const reservedWarn = currentReserved > 0 ? `（含暂留不可用 ${currentReserved} 席）` : '';
+        overageWarning = `主号「${account.alias}」席位上限 ${account.seatLimit} 席，本次操作后预计占用 ${projectedTotal} 席${reservedWarn}（超出 ${overageBy} 席），请注意可能产生的额外席位费用。`;
       }
 
-      // Persist/merge customer ledger entries into seat_members
-      const forceManualSource = body.mode === 'manual';
+      // Persist/merge customer ledger entries into seat_members as pending (sourceMode: 'manual')
       const upsertedMembers: SeatMemberDTO[] = [];
       for (const item of dedupedInvites) {
         const existing = getSeatMemberByAccountAndEmail(accountId, item.email);
-        const upsertInput = buildLedgerUpsertInput(item, existing, forceManualSource);
+        const upsertInput = buildLedgerUpsertInput(item, existing);
         upsertedMembers.push(upsertManualMember(accountId, upsertInput));
       }
 
@@ -311,7 +319,7 @@ export const memberRoutes: FastifyPluginAsync = async (app) => {
         };
       }
 
-      // mode === 'automation': ledger is already safely saved; now enqueue Edge automation task
+      // mode === 'automation': ledger is already safely saved; now launch dedicated Chrome directly to official members page
       const automationInvites = dedupedInvites.map((item) => ({
         email: item.email,
         ...(item.nickname !== undefined ? { nickname: item.nickname } : {}),
@@ -322,6 +330,16 @@ export const memberRoutes: FastifyPluginAsync = async (app) => {
 
       const task = automationService.enqueueInviteMembers(accountId, automationInvites);
       const updatedAccount = getAccountById(accountId, { includeMembers: true }) ?? account;
+
+      enqueueExtensionCommand({
+        accountId: updatedAccount.id,
+        accountEmail: updatedAccount.email,
+        accountAlias: updatedAccount.alias,
+        provider: updatedAccount.provider,
+        type: 'invite_members',
+        targetEmails: dedupedInvites.map((item) => item.email),
+        note: `平台发起邀请（共 ${dedupedInvites.length} 个邮箱），可在 Chrome 成员页一键填表`,
+      });
 
       return {
         mode: 'automation',
