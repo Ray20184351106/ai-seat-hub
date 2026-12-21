@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Bot,
   Check,
   CheckCircle2,
+  ExternalLink,
   FileEdit,
   Loader2,
   ShieldAlert,
@@ -23,6 +23,7 @@ import {
   PLAN_META,
   SESSION_STATUS_META,
   addDaysToDateInput,
+  copyToClipboard,
   formatExpiryBadge,
   parseEmailBatch,
 } from '@/utils/format';
@@ -203,9 +204,13 @@ export function InviteModal({
       });
 
       if (res.mode === 'automation') {
+        const emailText = parsedEmails.valid.join('\n');
+        const copied = await copyToClipboard(emailText);
         toast.success(
-          '已提交自动发邀请任务',
-          `目标车队：${res.account.alias || res.account.email}（共 ${parsedEmails.valid.length} 人）`,
+          copied
+            ? `已复制 ${parsedEmails.valid.length} 个受邀邮箱并打开专属 Google Chrome`
+            : `已打开专属 Google Chrome（共 ${parsedEmails.valid.length} 个受邀邮箱）`,
+          '请在官方成员页粘贴发送邀请，本地待接受台账已同步登记',
         );
       } else {
         toast.success(
@@ -368,6 +373,8 @@ export function InviteModal({
                     const sessionMeta = SESSION_STATUS_META[item.sessionStatus];
                     const expiry = formatExpiryBadge(item.expireAt);
                     const isGpt = item.provider === 'chatgpt';
+                    const isFull = item.freeSeats <= 0;
+                    const isRecommended = item.recommended && !isFull;
 
                     return (
                       <button
@@ -382,7 +389,9 @@ export function InviteModal({
                             ? isGpt
                               ? 'border-emerald-500 bg-emerald-50/60 ring-1 ring-emerald-500/25 dark:border-emerald-500/70 dark:bg-emerald-500/12'
                               : 'border-indigo-500 bg-indigo-50/60 ring-1 ring-indigo-500/25 dark:border-indigo-500/70 dark:bg-indigo-500/12'
-                            : 'border-slate-200/85 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700'
+                            : isFull
+                              ? 'border-slate-200/75 bg-slate-50/70 opacity-80 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:border-slate-700'
+                              : 'border-slate-200/85 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -393,9 +402,14 @@ export function InviteModal({
                                 <span className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
                                   {item.alias || item.email}
                                 </span>
-                                {item.recommended && (
-                                  <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                                {isRecommended && (
+                                  <span className="shrink-0 whitespace-nowrap rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
                                     推荐
+                                  </span>
+                                )}
+                                {isFull && (
+                                  <span className="shrink-0 whitespace-nowrap rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
+                                    满载
                                   </span>
                                 )}
                               </div>
@@ -417,19 +431,27 @@ export function InviteModal({
 
                         <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
                           <span
-                            className={`rounded-md px-1.5 py-0.5 font-semibold ${
+                            className={`whitespace-nowrap rounded-md px-1.5 py-0.5 font-semibold ${
                               item.freeSeats >= effectiveSeats
                                 ? 'bg-emerald-100/80 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
                                 : 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300'
                             }`}
                           >
-                            空 {item.freeSeats} / {item.seatLimit} 席
+                            {isFull ? `已满 · 0 / ${item.seatLimit} 席` : `空 ${item.freeSeats} / ${item.seatLimit} 席`}
                           </span>
-                          <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                          {item.reservedSeats > 0 && (
+                            <span
+                              title="官方暂时保留中，不可用、不可发车"
+                              className="whitespace-nowrap rounded-md bg-slate-200/80 px-1.5 py-0.5 font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                            >
+                              暂留 {item.reservedSeats} 席
+                            </span>
+                          )}
+                          <span className="whitespace-nowrap rounded-md bg-slate-100 px-1.5 py-0.5 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                             {sessionMeta.label}
                           </span>
                           {item.expireAt && (
-                            <span className="text-slate-400 dark:text-slate-500">
+                            <span className="whitespace-nowrap text-slate-400 dark:text-slate-500">
                               主号{expiry.label}
                             </span>
                           )}
@@ -463,7 +485,8 @@ export function InviteModal({
                 {seatHostAccounts.map((acc) => (
                   <option key={acc.id} value={acc.id}>
                     [{PLAN_META[acc.planType]?.shortLabel ?? acc.planType}] {acc.alias || acc.email} — 空{' '}
-                    {acc.freeSeatCount} 席（已占 {acc.activeSeatCount} · 待接受 {acc.pendingSeatCount} / 上限{' '}
+                    {acc.freeSeatCount} 席（已占 {acc.activeSeatCount} · 待接受 {acc.pendingSeatCount}
+                    {acc.reservedSeats > 0 ? ` · 暂留 ${acc.reservedSeats}` : ''} / 上限{' '}
                     {acc.seatLimit}）
                   </option>
                 ))}
@@ -479,8 +502,15 @@ export function InviteModal({
                         : 'font-semibold text-rose-600 dark:text-rose-400'
                     }
                   >
-                    当前空位 {selectedAccount.freeSeatCount} 席
+                    {selectedAccount.freeSeatCount > 0
+                      ? `当前可用 ${selectedAccount.freeSeatCount} 席`
+                      : '当前可用 0 席（已满载）'}
                   </span>
+                  {selectedAccount.reservedSeats > 0 && (
+                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                      暂留 {selectedAccount.reservedSeats} 席（不可用）
+                    </span>
+                  )}
                   {selectedAccount.preventOverage && (
                     <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
                       防超发保护已开启
@@ -595,13 +625,13 @@ export function InviteModal({
                   : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800/40'
               }`}
             >
-              <Bot className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <ExternalLink className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
               <div>
                 <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  驱动专属 Edge 自动发邀请
+                  复制邮箱 + 打开专属 Chrome 直达
                 </div>
                 <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                  预存客户台账并自动操作官方页面发送邀请，遇验证自动暂停提示
+                  登记待接受台账、自动复制受邀邮箱并拉起该主号专属独立 Chrome 直达官方成员页，粘贴即可发送
                 </p>
               </div>
             </button>
@@ -621,7 +651,7 @@ export function InviteModal({
                   仅登记本地台账
                 </div>
                 <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                  不打开浏览器，直接标记为「待接受邀请」并占用本地席位计数
+                  不打开浏览器，仅在平台记录待接受席位与客户拼车到期信息
                 </p>
               </div>
             </button>
@@ -710,7 +740,7 @@ export function InviteModal({
               )}
               <span>
                 {execMode === 'automation'
-                  ? `发送自动邀请${parsedEmails.valid.length > 0 ? ` (${parsedEmails.valid.length})` : ''}`
+                  ? `复制邮箱并打开 Chrome${parsedEmails.valid.length > 0 ? ` (${parsedEmails.valid.length})` : ''}`
                   : `登记本地台账${parsedEmails.valid.length > 0 ? ` (${parsedEmails.valid.length})` : ''}`}
               </span>
             </button>

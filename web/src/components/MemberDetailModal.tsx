@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Bot,
   CalendarClock,
+  ExternalLink,
   FileEdit,
   Loader2,
   Trash2,
   Undo2,
-  UserMinus,
   X,
 } from 'lucide-react';
 import type {
@@ -20,6 +19,7 @@ import {
   SEAT_ROLE_LABEL,
   SEAT_STATUS_META,
   addDaysToDateInput,
+  copyToClipboard,
   formatExpiryBadge,
 } from '@/utils/format';
 import { ProviderBadgeIcon } from './BrandIcons';
@@ -161,16 +161,17 @@ export function MemberDetailModal({
     if (!member) return;
     setActionLoading('auto_remove');
     try {
+      const copied = await copyToClipboard(member.memberEmail);
       await api.removeMember(member.accountId, member.memberEmail);
       toast.success(
-        '已入队自动移除任务',
-        `将在专属 Edge 中移除 ${member.memberEmail}`,
+        copied ? '已复制邮箱并打开专属 Chrome' : '已打开专属 Chrome',
+        `请在官方成员页确认移除 ${member.memberEmail}，本地台账已同步标记已下车`,
       );
       onSaved();
       onAutomationTriggered?.();
       onClose();
     } catch (err) {
-      toast.error('发起自动移除失败', err instanceof Error ? err.message : '请稍后重试');
+      toast.error('打开 Chrome 移除失败', err instanceof Error ? err.message : '请稍后重试');
     } finally {
       setActionLoading(null);
     }
@@ -181,7 +182,7 @@ export function MemberDetailModal({
     setActionLoading('local_remove');
     try {
       await api.updateMember(member.id, { seatStatus: 'removed' });
-      toast.success('已在本地标记移除下车', member.memberEmail);
+      toast.success('已仅更新本地台账', `${member.memberEmail} 已标记为已下车并释放空位`);
       onSaved();
       onClose();
     } catch (err) {
@@ -195,16 +196,17 @@ export function MemberDetailModal({
     if (!member) return;
     setActionLoading('auto_revoke');
     try {
+      const copied = await copyToClipboard(member.memberEmail);
       await api.revokeInvite(member.accountId, member.memberEmail);
       toast.success(
-        '已入队自动撤回邀请',
-        `将在专属 Edge 中撤回 ${member.memberEmail}`,
+        copied ? '已复制邮箱并打开专属 Chrome' : '已打开专属 Chrome',
+        `请在官方成员页确认撤回 ${member.memberEmail}，本地台账已同步释放空位`,
       );
       onSaved();
       onAutomationTriggered?.();
       onClose();
     } catch (err) {
-      toast.error('发起自动撤回失败', err instanceof Error ? err.message : '请稍后重试');
+      toast.error('打开 Chrome 撤回失败', err instanceof Error ? err.message : '请稍后重试');
     } finally {
       setActionLoading(null);
     }
@@ -216,8 +218,10 @@ export function MemberDetailModal({
     try {
       await api.deleteMember(member.id);
       toast.success(
-        member.seatStatus === 'pending' ? '已本地撤回该待接受邀请' : '已删除该成员记录',
-        member.memberEmail,
+        member.seatStatus === 'pending' ? '已仅更新本地台账' : '已删除该成员记录',
+        member.seatStatus === 'pending'
+          ? `${member.memberEmail} 已撤回并释放空位`
+          : member.memberEmail,
       );
       onSaved();
       onClose();
@@ -452,9 +456,9 @@ export function MemberDetailModal({
                 </div>
                 <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                   {member.seatStatus === 'pending'
-                    ? '可选择驱动专属 Edge 前往官方页面自动撤回，或仅在本地台账删除释放空位。'
+                    ? '可自动复制邮箱并打开该主号专属 Chrome 直达官方成员页撤回（同步更新台账），或仅更新本地台账。'
                     : member.seatStatus === 'active'
-                      ? '可选择驱动专属 Edge 自动从车队移除，或仅在本地标记为已下车。'
+                      ? '可自动复制邮箱并打开该主号专属 Chrome 直达官方成员页移除（同步更新台账），或仅更新本地台账。'
                       : '该成员已处于已下车状态，可彻底删除本地历史记录。'}
                 </p>
 
@@ -470,9 +474,9 @@ export function MemberDetailModal({
                         {actionLoading === 'auto_revoke' ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         ) : (
-                          <Bot className="h-3.5 w-3.5" />
+                          <ExternalLink className="h-3.5 w-3.5" />
                         )}
-                        <span>浏览器自动撤回</span>
+                        <span>复制邮箱 + 打开专属 Chrome 操作（同步更新台账）</span>
                       </button>
                       <button
                         type="button"
@@ -485,7 +489,7 @@ export function MemberDetailModal({
                         ) : (
                           <Undo2 className="h-3.5 w-3.5" />
                         )}
-                        <span>仅本地撤回删除</span>
+                        <span>仅更新本地台账</span>
                       </button>
                     </>
                   )}
@@ -501,9 +505,9 @@ export function MemberDetailModal({
                         {actionLoading === 'auto_remove' ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         ) : (
-                          <UserMinus className="h-3.5 w-3.5" />
+                          <ExternalLink className="h-3.5 w-3.5" />
                         )}
-                        <span>浏览器自动移除</span>
+                        <span>复制邮箱 + 打开专属 Chrome 操作（同步更新台账）</span>
                       </button>
                       <button
                         type="button"
@@ -516,7 +520,7 @@ export function MemberDetailModal({
                         ) : (
                           <FileEdit className="h-3.5 w-3.5" />
                         )}
-                        <span>仅本地标记移除</span>
+                        <span>仅更新本地台账</span>
                       </button>
                     </>
                   )}

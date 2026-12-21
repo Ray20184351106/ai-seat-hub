@@ -119,7 +119,7 @@ export function AutomationDrawer({
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-[15px] font-semibold text-slate-900 dark:text-slate-100">
-                  自动化任务中心
+                  Chrome 直达与操作日志
                 </h2>
                 <span
                   className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${
@@ -137,7 +137,7 @@ export function AutomationDrawer({
                 </span>
               </div>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                专属 Edge 串行队列执行，遇验证自动暂停等待人工协同
+                每个主号使用独立 Google Chrome 配置目录隔离防串号，一键直达官方成员页并留存审计记录
               </p>
             </div>
           </div>
@@ -174,7 +174,7 @@ export function AutomationDrawer({
             }`}
           >
             <Terminal className="h-3.5 w-3.5" />
-            <span>实时队列任务</span>
+            <span>本次直达记录</span>
             <span className="rounded-full bg-slate-100 px-1.5 py-0.2 text-[10px] tabular-nums text-slate-600 dark:bg-slate-800 dark:text-slate-300">
               {activeCount > 0 ? `${activeCount} 进行中 / ${tasks.length}` : tasks.length}
             </span>
@@ -204,10 +204,10 @@ export function AutomationDrawer({
               <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 py-14 text-center dark:border-slate-800">
                 <Bot className="h-8 w-8 text-slate-300 dark:text-slate-600" />
                 <p className="mt-3 text-sm font-medium text-slate-600 dark:text-slate-300">
-                  当前没有运行中的自动化任务
+                  本次会话暂无 Chrome 直达记录
                 </p>
                 <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
-                  发起「同步席位」「打开 Edge 登录」或「自动发邀请」后会在此实时呈现进度
+                  点击卡片上的「打开 Chrome」「成员页」或「智能选车邀请」后会在此展示步骤日志
                 </p>
               </div>
             ) : (
@@ -304,7 +304,7 @@ export function AutomationDrawer({
                             <div className="flex items-start gap-2 text-xs text-amber-900 dark:text-amber-200">
                               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
                               <span>
-                                {task.waitingReason || '请在弹出的 Edge 窗口完成登录或人机校验后点击继续。'}
+                                {task.waitingReason || '请在弹出的 Google Chrome 窗口完成操作后点击继续。'}
                               </span>
                             </div>
 
@@ -394,7 +394,7 @@ export function AutomationDrawer({
                 暂无历史审计记录
               </p>
               <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
-                每次自动化同步、发邀请、撤回或移除完成后都会持久归档于此
+                每次打开专属 Chrome、发邀请、撤回或移除操作都会持久归档于此
               </p>
             </div>
           ) : (

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  Bot,
   CalendarClock,
   Check,
   Clock,
   Copy,
+  ExternalLink,
   FileEdit,
   Loader2,
   Pencil,
@@ -153,19 +153,27 @@ export function MembersPage({
     setActionBusy(kind);
     try {
       if (kind === 'auto_remove') {
+        const copied = await copyToClipboard(member.memberEmail);
         await api.removeMember(member.accountId, member.memberEmail);
-        toast.success('已入队自动移除任务', member.memberEmail);
+        toast.success(
+          copied ? '已复制邮箱并打开专属 Chrome' : '已打开专属 Chrome',
+          `请在官方成员页确认移除 ${member.memberEmail}，本地台账已同步标记已下车`,
+        );
         onAutomationTriggered();
       } else if (kind === 'local_remove') {
         await api.updateMember(member.id, { seatStatus: 'removed' });
-        toast.success('已本地标记移除下车', member.memberEmail);
+        toast.success('已仅更新本地台账', `${member.memberEmail} 已标记为已下车并释放空位`);
       } else if (kind === 'auto_revoke') {
+        const copied = await copyToClipboard(member.memberEmail);
         await api.revokeInvite(member.accountId, member.memberEmail);
-        toast.success('已入队自动撤回邀请', member.memberEmail);
+        toast.success(
+          copied ? '已复制邮箱并打开专属 Chrome' : '已打开专属 Chrome',
+          `请在官方成员页确认撤回 ${member.memberEmail}，本地台账已同步释放空位`,
+        );
         onAutomationTriggered();
       } else if (kind === 'local_revoke') {
         await api.deleteMember(member.id);
-        toast.success('已本地撤回删除该邀请', member.memberEmail);
+        toast.success('已仅更新本地台账', `${member.memberEmail} 已撤回并释放空位`);
       }
       setQuickActionMember(null);
       onDataChanged();
@@ -541,14 +549,14 @@ export function MembersPage({
                     {actionBusy === 'auto_revoke' ? (
                       <Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-600" />
                     ) : (
-                      <Bot className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                      <ExternalLink className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
                     )}
                     <div>
                       <div className="text-xs font-semibold text-amber-950 dark:text-amber-200">
-                        浏览器自动撤回邀请
+                        复制邮箱 + 打开专属 Chrome 操作（同步更新台账）
                       </div>
                       <div className="text-[11px] text-amber-800/80 dark:text-amber-300/80">
-                        驱动该车队专属 Edge 前往官方管理页取消邀请
+                        自动复制成员邮箱并打开该主号专属 Chrome 直达官方成员页撤回，同时释放本地空位
                       </div>
                     </div>
                   </button>
@@ -566,10 +574,10 @@ export function MembersPage({
                     )}
                     <div>
                       <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                        仅本地撤回并释放空位
+                        仅更新本地台账
                       </div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                        不启动浏览器，直接删除本地待接受记录
+                        不打开浏览器，直接删除本地待接受记录并释放空位
                       </div>
                     </div>
                   </button>
@@ -585,14 +593,14 @@ export function MembersPage({
                     {actionBusy === 'auto_remove' ? (
                       <Loader2 className="h-4 w-4 shrink-0 animate-spin text-rose-600" />
                     ) : (
-                      <Bot className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                      <ExternalLink className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
                     )}
                     <div>
                       <div className="text-xs font-semibold text-rose-950 dark:text-rose-200">
-                        浏览器自动移除成员
+                        复制邮箱 + 打开专属 Chrome 操作（同步更新台账）
                       </div>
                       <div className="text-[11px] text-rose-800/80 dark:text-rose-300/80">
-                        驱动专属 Edge 从官方团队/家庭组中移出该邮箱并更新本地台账
+                        自动复制成员邮箱并打开该主号专属 Chrome 直达官方成员页移除，同时标记本地已下车
                       </div>
                     </div>
                   </button>
@@ -610,10 +618,10 @@ export function MembersPage({
                     )}
                     <div>
                       <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                        仅本地标记为已下车
+                        仅更新本地台账
                       </div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                        不打开浏览器，仅在本地释放空位并保留历史台账
+                        不打开浏览器，仅在本地标记已下车、释放空位并保留历史台账
                       </div>
                     </div>
                   </button>

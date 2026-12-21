@@ -136,23 +136,23 @@ export const SESSION_STATUS_META: Record<
   { label: string; hint: string; dotClass: string; badgeClass: string; pulse?: boolean }
 > = {
   ready: {
-    label: '会话就绪',
-    hint: '专属 Edge 登录态有效，可直接一键同步或自动发邀请',
+    label: 'Chrome 已就绪',
+    hint: '已建立该主号专属隔离 Chrome 配置目录，可一键直达官方登录或成员管理页',
     dotClass: 'bg-emerald-500',
     badgeClass:
       'bg-emerald-50/90 text-emerald-700 border-emerald-200/70 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30',
   },
   needs_auth: {
-    label: '待验证',
-    hint: '登录态失效或需要人机/2FA 验证，请点击“打开 Edge 登录”重新认证',
+    label: '待重新登录',
+    hint: '建议点击「打开 Chrome」在专属隔离窗口重新登录确认账号状态',
     dotClass: 'bg-amber-500',
     badgeClass:
       'bg-amber-50/90 text-amber-700 border-amber-200/70 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30',
     pulse: true,
   },
   unknown: {
-    label: '纯手动',
-    hint: '尚未绑定 Edge 自动登录态，支持纯手动管理或随时点击打开 Edge 登录',
+    label: '未打开 Chrome',
+    hint: '尚未启动过该主号的专属隔离 Chrome 窗口，点击「打开 Chrome」即可初始化独立登录态',
     dotClass: 'bg-slate-400 dark:bg-slate-500',
     badgeClass:
       'bg-slate-100/90 text-slate-600 border-slate-200/80 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
@@ -187,11 +187,11 @@ export const SEAT_STATUS_META: Record<
 };
 
 export const AUTOMATION_ACTION_LABEL: Record<AutomationActionType, string> = {
-  open_login: '打开 Edge 登录',
-  sync_seats: '同步车队席位',
-  invite_members: '自动发送邀请',
-  revoke_invite: '自动撤回邀请',
-  remove_member: '自动移除成员',
+  open_login: '打开专属 Chrome',
+  sync_seats: '直达官方成员页',
+  invite_members: 'Chrome 直达发邀请',
+  revoke_invite: 'Chrome 直达撤回邀请',
+  remove_member: 'Chrome 直达移除成员',
 };
 
 export const AUTOMATION_STATUS_META: Record<
@@ -314,7 +314,7 @@ export function formatExpiryBadge(dateStr: string | null | undefined): ExpiryBad
 }
 
 export function formatRelativeTime(isoStr: string | null | undefined): string {
-  if (!isoStr) return '从未同步';
+  if (!isoStr) return '尚未核对';
   const dt = new Date(isoStr);
   if (Number.isNaN(dt.getTime())) return isoStr;
   const diffSec = Math.floor((Date.now() - dt.getTime()) / 1000);

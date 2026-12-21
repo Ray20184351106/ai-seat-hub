@@ -2,13 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
-  Bot,
   CheckCircle2,
   Database,
+  ExternalLink,
   LayoutDashboard,
   Menu,
   Moon,
-  RefreshCw,
+  Puzzle,
+  ScrollText,
   Sun,
   Users,
   X,
@@ -18,6 +19,10 @@ import type {
   AccountDTO,
   AutomationTaskDTO,
   DashboardSummaryDTO,
+  ExtensionCommandDTO,
+  ExtensionHeartbeatDTO,
+  ExtensionRecentSyncDTO,
+  ExtensionStatusDTO,
   MemberExpiryFilter,
   SeatMemberDTO,
 } from '@shared/types';
@@ -26,7 +31,7 @@ import { useTheme } from '@/hooks/useTheme';
 import { ToastProvider, useToast } from '@/hooks/useToast';
 import { useTotpCodes } from '@/hooks/useTotpCodes';
 import { useAutomation } from '@/hooks/useAutomation';
-import { AUTOMATION_ACTION_LABEL } from '@/utils/format';
+import { AUTOMATION_ACTION_LABEL, copyToClipboard } from '@/utils/format';
 import { AppLogoMark } from '@/components/BrandIcons';
 import { ToastViewport } from '@/components/ToastViewport';
 import { HumanVerificationBanner } from '@/components/HumanVerificationBanner';
@@ -35,7 +40,9 @@ import { MemberDetailModal } from '@/components/MemberDetailModal';
 import { InviteModal, type InviteModalInitialState } from '@/components/InviteModal';
 import { AutomationDrawer } from '@/components/AutomationDrawer';
 import { BackupModal } from '@/components/BackupModal';
+import { BatchImportAccountsModal } from '@/components/BatchImportAccountsModal';
 import { ConfirmModal } from '@/components/ConfirmModal';
+import { ExtensionGuideModal } from '@/components/ExtensionGuideModal';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { AccountsPage } from '@/pages/AccountsPage';
 import { MembersPage } from '@/pages/MembersPage';
@@ -89,6 +96,10 @@ function AppShell() {
 
   const [automationDrawerOpen, setAutomationDrawerOpen] = useState(false);
   const [backupModalOpen, setBackupModalOpen] = useState(false);
+  const [batchImportModalOpen, setBatchImportModalOpen] = useState(false);
+  const [extensionModalOpen, setExtensionModalOpen] = useState(false);
+  const [extensionStatus, setExtensionStatus] = useState<ExtensionStatusDTO | null>(null);
+  const [extensionLoading, setExtensionLoading] = useState(false);
 
   // 二次确认弹窗状态
   const [deletingAccount, setDeletingAccount] = useState<AccountDTO | null>(null);
@@ -132,21 +143,60 @@ function AppShell() {
     void loadCoreData(true);
   }, [loadCoreData]);
 
+  const loadExtensionStatus = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setExtensionLoading(true);
+    try {
+      const res = await api.getExtensionStatus();
+      setExtensionStatus(res);
+    } catch {
+      // Ignore transient startup failure
+    } finally {
+      if (showSpinner) setExtensionLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void loadCoreData(false);
-  }, [loadCoreData]);
+    void loadExtensionStatus(false);
+  }, [loadCoreData, loadExtensionStatus]);
+
+  // 轻量 30s 刷新插件心跳在线状态 + 切回标签页/窗口立即同步
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void loadExtensionStatus(false);
+    }, 30_000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadExtensionStatus(false);
+      }
+    };
+    const handleFocus = () => {
+      void loadExtensionStatus(false);
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [loadExtensionStatus]);
+
+  useEffect(() => {
+    if (extensionModalOpen) {
+      void loadExtensionStatus(true);
+    }
+  }, [extensionModalOpen, loadExtensionStatus]);
 
   // 实时 2FA 动态码
   const { totpMap, refreshTotp } = useTotpCodes(refreshVersion);
 
-  // 实时自动化任务 SSE
+  // 实时 Chrome 直达日志 SSE
   const handleTaskSettled = useCallback(
     (task: AutomationTaskDTO) => {
       const label = `${task.accountAlias || task.accountEmail} · ${AUTOMATION_ACTION_LABEL[task.action]}`;
-      if (task.status === 'completed') {
-        toast.success('自动化任务已完成', label);
-      } else if (task.status === 'failed') {
-        toast.error('自动化任务执行失败', task.stepMessage || label);
+      if (task.status === 'failed') {
+        toast.error('打开专属 Chrome 失败', task.stepMessage || label);
       }
       triggerGlobalRefresh();
     },
@@ -156,11 +206,90 @@ function AppShell() {
   const handleTaskWaiting = useCallback(
     (task: AutomationTaskDTO) => {
       toast.warning(
-        '需要人工协同验证',
-        `${task.accountAlias || task.accountEmail}：${task.waitingReason || '请在 Edge 窗口完成验证后点击继续'}`,
+        '需要人工协助确认',
+        `${task.accountAlias || task.accountEmail}：${task.waitingReason || '请在弹出的 Google Chrome 窗口完成操作后点击继续'}`,
       );
     },
     [toast],
+  );
+
+  const handleExtensionSync = useCallback(
+    (payload: ExtensionRecentSyncDTO) => {
+      triggerGlobalRefresh();
+      setExtensionStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              connected: true,
+              lastHeartbeatAt: payload.syncedAt,
+              recentSyncs: [payload, ...prev.recentSyncs].slice(0, 20),
+            }
+          : prev,
+      );
+      void loadExtensionStatus(false);
+
+      const label = payload.accountAlias || '目标车队';
+      const limitSuffix =
+        payload.seatLimitUpdated === true && typeof payload.seatLimit === 'number'
+          ? ` · 上限已同步为 ${payload.seatLimit} 席`
+          : '';
+      const reservedSuffix =
+        (payload.reservedSeatsUpdated === true ||
+          (typeof payload.reservedSeats === 'number' && payload.reservedSeats > 0)) &&
+        typeof payload.reservedSeats === 'number'
+          ? ` · 暂留 ${payload.reservedSeats} 席(不可用)`
+          : '';
+      toast.success(
+        `插件已同步「${label}」`,
+        `已上车 ${payload.activeCount} 人、待接受 ${payload.pendingCount} 人${
+          payload.removedCount > 0 ? `、标记移除 ${payload.removedCount} 人` : ''
+        }${limitSuffix}${reservedSuffix}`,
+      );
+    },
+    [triggerGlobalRefresh, loadExtensionStatus, toast],
+  );
+
+  const handleExtensionCommand = useCallback(
+    (cmd: ExtensionCommandDTO) => {
+      setExtensionStatus((prev) => {
+        if (!prev) return prev;
+        const isPending = cmd.status === 'pending' || cmd.status === 'delivered';
+        const filtered = prev.pendingCommands.filter((item) => item.id !== cmd.id);
+        const nextCommands = isPending ? [cmd, ...filtered] : filtered;
+        return {
+          ...prev,
+          pendingCommands: nextCommands,
+          pendingCommandsCount: nextCommands.length,
+        };
+      });
+      void loadExtensionStatus(false);
+    },
+    [loadExtensionStatus],
+  );
+
+  const handleExtensionHeartbeat = useCallback(
+    (payload: ExtensionHeartbeatDTO) => {
+      setExtensionStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              connected: payload.connected,
+              lastHeartbeatAt: payload.lastHeartbeatAt,
+              extensionVersion: payload.extensionVersion ?? prev.extensionVersion,
+            }
+          : {
+              extensionDir: '',
+              connected: payload.connected,
+              lastHeartbeatAt: payload.lastHeartbeatAt,
+              extensionVersion: payload.extensionVersion,
+              pendingCommandsCount: 0,
+              pendingCommands: [],
+              recentSyncs: [],
+            },
+      );
+      void loadExtensionStatus(false);
+    },
+    [loadExtensionStatus],
   );
 
   const {
@@ -176,7 +305,23 @@ function AppShell() {
   } = useAutomation({
     onTaskSettled: handleTaskSettled,
     onTaskWaiting: handleTaskWaiting,
+    onExtensionSync: handleExtensionSync,
+    onExtensionCommand: handleExtensionCommand,
+    onExtensionHeartbeat: handleExtensionHeartbeat,
   });
+
+  const handleAckExtensionCommand = async (
+    commandId: string,
+    nextStatus: 'completed' | 'dismissed',
+  ) => {
+    try {
+      await api.ackExtensionCommand(commandId, nextStatus);
+      toast.success(nextStatus === 'completed' ? '指令已标记完成' : '已忽略该指令');
+      await loadExtensionStatus(false);
+    } catch (err) {
+      toast.error('更新指令状态失败', err instanceof Error ? err.message : '请稍后重试');
+    }
+  };
 
   // 派生集合
   const accountsById = useMemo(() => {
@@ -230,45 +375,69 @@ function AppShell() {
     }
   };
 
+  const notifyChromeLaunch = async (
+    launchedTasks: AutomationTaskDTO[],
+    defaultTitle: string,
+    defaultDescription: string,
+  ) => {
+    const setupTask = launchedTasks.find((t) => t.needsExtensionSetup === true);
+    const extDir =
+      setupTask?.extensionDir?.trim() || extensionStatus?.extensionDir?.trim() || '';
+    if (setupTask && extDir) {
+      const copied = await copyToClipboard(extDir);
+      toast.success(
+        copied
+          ? '已打开专属 Chrome 与 chrome://extensions，并自动复制插件路径（粘贴加载一次后该号永久生效）'
+          : '已打开专属 Chrome 与 chrome://extensions（请在同步插件页复制路径加载）',
+        extDir,
+      );
+      return;
+    }
+    toast.success(defaultTitle, defaultDescription);
+  };
+
   const handleOpenLogin = async (account: AccountDTO) => {
     try {
-      await api.openAccountLogin(account.id);
-      toast.info(
-        '已启动专属 Edge 登录任务',
-        `${account.alias || account.email}，请在弹出窗口完成登录后点击继续`,
+      const task = await api.openAccountLogin(account.id);
+      await notifyChromeLaunch(
+        [task],
+        '已打开专属 Google Chrome',
+        `${account.alias || account.email} · 独立配置目录防串号`,
       );
-      setAutomationDrawerOpen(true);
     } catch (err) {
-      toast.error('启动 Edge 登录失败', err instanceof Error ? err.message : '请稍后重试');
+      toast.error('打开专属 Chrome 失败', err instanceof Error ? err.message : '请稍后重试');
     }
   };
 
   const handleSyncSingleAccount = async (account: AccountDTO) => {
     try {
-      await api.syncAccountSeats([account.id]);
-      toast.info('已加入席位同步队列', account.alias || account.email);
-      setAutomationDrawerOpen(true);
+      const res = await api.syncAccountSeats([account.id]);
+      await notifyChromeLaunch(
+        res.tasks ?? [],
+        '已打开专属 Chrome 直达官方成员页',
+        `${account.alias || account.email} · 请核对成员与席位状态`,
+      );
     } catch (err) {
-      toast.error('发起席位同步失败', err instanceof Error ? err.message : '请稍后重试');
+      toast.error('打开官方成员页失败', err instanceof Error ? err.message : '请稍后重试');
     }
   };
 
   const handleBatchSyncAllFleets = async () => {
     if (seatHostAccounts.length === 0) {
-      toast.warning('暂无可同步的车队主号', '请先添加 ChatGPT Team 或 Google 家庭组主号');
+      toast.warning('暂无可打开核对的车队主号', '请先添加 ChatGPT Team 或 Google 家庭组主号');
       return;
     }
     setBatchSyncing(true);
     try {
       const ids = seatHostAccounts.map((a) => a.id);
-      await api.syncAccountSeats(ids);
-      toast.success(
-        `已入队顺序同步 ${ids.length} 辆车队`,
-        '任务将按串行队列逐个同步，避免多开风控',
+      const res = await api.syncAccountSeats(ids);
+      await notifyChromeLaunch(
+        res.tasks ?? [],
+        `已依次启动 ${ids.length} 辆车队专属 Chrome`,
+        '将逐个打开对应官方成员页核对，详见右上角「直达日志」',
       );
-      setAutomationDrawerOpen(true);
     } catch (err) {
-      toast.error('批量同步启动失败', err instanceof Error ? err.message : '请稍后重试');
+      toast.error('批量打开核对失败', err instanceof Error ? err.message : '请稍后重试');
     } finally {
       setBatchSyncing(false);
     }
@@ -304,13 +473,16 @@ function AppShell() {
     if (!quickRevokeTarget) return;
     setQuickRevokeBusy(true);
     try {
+      const copied = await copyToClipboard(quickRevokeTarget.member.memberEmail);
       await api.revokeInvite(quickRevokeTarget.account.id, quickRevokeTarget.member.memberEmail);
-      toast.success('已入队自动撤回邀请', quickRevokeTarget.member.memberEmail);
+      toast.success(
+        copied ? '已复制邮箱并打开专属 Chrome' : '已打开专属 Chrome',
+        `请在官方成员页确认撤回 ${quickRevokeTarget.member.memberEmail}，本地台账已同步释放空位`,
+      );
       setQuickRevokeTarget(null);
-      setAutomationDrawerOpen(true);
       triggerGlobalRefresh();
     } catch (err) {
-      toast.error('发起自动撤回失败', err instanceof Error ? err.message : '请稍后重试');
+      toast.error('打开专属 Chrome 失败', err instanceof Error ? err.message : '请稍后重试');
     } finally {
       setQuickRevokeBusy(false);
     }
@@ -321,11 +493,14 @@ function AppShell() {
     setQuickRevokeBusy(true);
     try {
       await api.deleteMember(quickRevokeTarget.member.id);
-      toast.success('已在本地撤回该待接受邀请', quickRevokeTarget.member.memberEmail);
+      toast.success(
+        '已仅更新本地台账',
+        `${quickRevokeTarget.member.memberEmail} 已撤回并释放空位`,
+      );
       setQuickRevokeTarget(null);
       triggerGlobalRefresh();
     } catch (err) {
-      toast.error('本地撤回失败', err instanceof Error ? err.message : '请稍后重试');
+      toast.error('更新本地台账失败', err instanceof Error ? err.message : '请稍后重试');
     } finally {
       setQuickRevokeBusy(false);
     }
@@ -564,13 +739,13 @@ function AppShell() {
             </div>
 
             {/* 全局快捷操作按钮组 */}
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={handleOpenSmartInvite}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm shadow-emerald-600/20 transition-all hover:brightness-110"
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 px-3 py-2 text-xs font-semibold text-white shadow-sm shadow-emerald-600/20 transition-all hover:brightness-110 sm:px-3.5"
               >
-                <Zap className="h-3.5 w-3.5" />
+                <Zap className="h-3.5 w-3.5 shrink-0" />
                 <span>智能选车邀请</span>
               </button>
 
@@ -578,18 +753,48 @@ function AppShell() {
                 type="button"
                 onClick={() => void handleBatchSyncAllFleets()}
                 disabled={batchSyncing}
-                title="按串行队列依次同步全部车队主号的官方席位"
-                className="hidden items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                title="依次打开全部车队主号专属独立 Chrome 窗口直达官方成员页核对"
+                className="hidden items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200/90 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 sm:inline-flex xl:px-3 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${batchSyncing ? 'animate-spin' : ''}`} />
-                <span className="hidden md:inline">批量顺序同步</span>
+                <ExternalLink className={`h-3.5 w-3.5 shrink-0 ${batchSyncing ? 'animate-pulse text-blue-500' : ''}`} />
+                <span className="hidden xl:inline">批量打开核对</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setExtensionModalOpen(true)}
+                title={
+                  extensionStatus?.connected
+                    ? `Chrome 同步插件已连接（v${extensionStatus.extensionVersion || '1.0.0'}）`
+                    : '查看 Chrome 同步插件安装引导与待执行指令'
+                }
+                className={`relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 py-2 text-xs font-medium transition-colors xl:px-3 ${
+                  extensionStatus?.connected
+                    ? 'border-emerald-200/90 bg-emerald-50/75 text-emerald-800 hover:bg-emerald-50 dark:border-emerald-500/35 dark:bg-emerald-500/12 dark:text-emerald-200 dark:hover:bg-emerald-500/20'
+                    : 'border-slate-200/90 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    extensionStatus?.connected
+                      ? 'bg-emerald-500'
+                      : 'bg-slate-300 dark:bg-slate-600'
+                  }`}
+                />
+                <Puzzle className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden md:inline">同步插件</span>
+                {(extensionStatus?.pendingCommandsCount ?? 0) > 0 && (
+                  <span className="rounded-full bg-amber-500 px-1.5 py-0.2 text-[10px] font-bold tabular-nums text-white">
+                    {extensionStatus?.pendingCommandsCount}
+                  </span>
+                )}
               </button>
 
               <button
                 type="button"
                 onClick={() => setAutomationDrawerOpen(true)}
-                title="打开自动化任务中心与历史日志"
-                className={`relative inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
+                title="打开 Chrome 直达与操作审计日志"
+                className={`relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 py-2 text-xs font-medium transition-colors xl:px-3 ${
                   waitingTasks.length > 0
                     ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-500/45 dark:bg-amber-500/15 dark:text-amber-200'
                     : activeTasks.length > 0
@@ -597,8 +802,8 @@ function AppShell() {
                       : 'border-slate-200/90 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
                 }`}
               >
-                <Bot className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">任务中心</span>
+                <ScrollText className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden md:inline">直达日志</span>
                 {(waitingTasks.length > 0 || activeTasks.length > 0) && (
                   <>
                     <span className="rounded-full bg-current/15 px-1.5 py-0.2 text-[10px] font-bold tabular-nums">
@@ -667,6 +872,7 @@ function AppShell() {
                 setActiveNav('members');
               }}
               onOpenNewAccount={(preset) => handleOpenNewAccount(preset)}
+              onBatchImport={() => setBatchImportModalOpen(true)}
               onEditAccount={handleEditAccount}
               onOpenBackup={() => setBackupModalOpen(true)}
               onInviteForAccount={handleInviteForAccount}
@@ -686,6 +892,7 @@ function AppShell() {
               totpMap={totpMap}
               syncingAccountIds={syncingAccountIds}
               onAddAccount={() => handleOpenNewAccount()}
+              onBatchImport={() => setBatchImportModalOpen(true)}
               onEditAccount={handleEditAccount}
               onDeleteAccount={(acc) => setDeletingAccount(acc)}
               onSyncAccount={(acc) => void handleSyncSingleAccount(acc)}
@@ -701,7 +908,7 @@ function AppShell() {
               onAddManualMember={handleAddManualMember}
               onEditMember={(member) => handleSelectMember(member)}
               onDataChanged={triggerGlobalRefresh}
-              onAutomationTriggered={() => setAutomationDrawerOpen(true)}
+              onAutomationTriggered={triggerGlobalRefresh}
             />
           )}
         </main>
@@ -726,7 +933,6 @@ function AppShell() {
         seatHostAccounts={seatHostAccounts}
         onClose={() => setMemberModalOpen(false)}
         onSaved={triggerGlobalRefresh}
-        onAutomationTriggered={() => setAutomationDrawerOpen(true)}
       />
 
       <InviteModal
@@ -734,11 +940,8 @@ function AppShell() {
         initialState={inviteInitialState}
         seatHostAccounts={seatHostAccounts}
         onClose={() => setInviteModalOpen(false)}
-        onSuccess={({ mode }) => {
+        onSuccess={() => {
           triggerGlobalRefresh();
-          if (mode === 'automation') {
-            setAutomationDrawerOpen(true);
-          }
         }}
       />
 
@@ -765,6 +968,24 @@ function AppShell() {
         }}
       />
 
+      <BatchImportAccountsModal
+        open={batchImportModalOpen}
+        onClose={() => setBatchImportModalOpen(false)}
+        onImported={() => {
+          triggerGlobalRefresh();
+          void refreshTotp();
+        }}
+      />
+
+      <ExtensionGuideModal
+        open={extensionModalOpen}
+        status={extensionStatus}
+        loading={extensionLoading}
+        onClose={() => setExtensionModalOpen(false)}
+        onRefresh={() => void loadExtensionStatus(true)}
+        onAckCommand={handleAckExtensionCommand}
+      />
+
       {/* 删除账号二次确认 */}
       <ConfirmModal
         open={Boolean(deletingAccount)}
@@ -787,7 +1008,11 @@ function AppShell() {
         title="防超发保护已锁定该车队"
         description={
           lockedAccountWarning
-            ? `车队「${lockedAccountWarning.alias || lockedAccountWarning.email}」当前已占 ${lockedAccountWarning.activeSeatCount} 席、待接受 ${lockedAccountWarning.pendingSeatCount} 席，已达到设定上限 ${lockedAccountWarning.seatLimit} 席。\n\n继续强行发送邀请可能会触发官方按额外席位自动扣费（如 ChatGPT Team 超额计费）。建议先移除超期成员或主动调高席位上限。`
+            ? `车队「${lockedAccountWarning.alias || lockedAccountWarning.email}」当前已占 ${lockedAccountWarning.activeSeatCount} 席、待接受 ${lockedAccountWarning.pendingSeatCount} 席${
+                lockedAccountWarning.reservedSeats > 0
+                  ? `、官方暂留不可用 ${lockedAccountWarning.reservedSeats} 席`
+                  : ''
+              }，已达到设定上限 ${lockedAccountWarning.seatLimit} 席（实际可用 0 席）。\n\n继续强行发送邀请可能会触发官方按额外席位自动扣费（如 ChatGPT Team 超额计费）。建议先移除超期成员、等待暂留释放或主动调高席位上限。`
             : ''
         }
         tone="warning"
@@ -820,17 +1045,17 @@ function AppShell() {
         title="撤回待接受邀请"
         description={
           quickRevokeTarget
-            ? `车队「${quickRevokeTarget.account.alias || quickRevokeTarget.account.email}」中的待接受邮箱：${quickRevokeTarget.member.memberEmail}。\n\n你可以选择驱动专属 Edge 自动从官方撤回，或仅在本地台账删除并释放空位。`
+            ? `车队「${quickRevokeTarget.account.alias || quickRevokeTarget.account.email}」中的待接受邮箱：${quickRevokeTarget.member.memberEmail}。\n\n你可以自动复制邮箱并打开该主号专属独立 Chrome 直达官方成员页撤回（同时释放本地空位），或仅更新本地台账。`
             : ''
         }
         tone="warning"
         loading={quickRevokeBusy}
         cancelLabel="取消"
         secondaryAction={{
-          label: '📝 仅本地撤回释放',
+          label: '仅更新本地台账',
           onClick: () => void handleQuickRevokeLocal(),
         }}
-        confirmLabel="🤖 浏览器自动撤回"
+        confirmLabel="复制邮箱 + 打开专属 Chrome（同步更新台账）"
         onClose={() => setQuickRevokeTarget(null)}
         onConfirm={() => void handleQuickRevokeAuto()}
       />

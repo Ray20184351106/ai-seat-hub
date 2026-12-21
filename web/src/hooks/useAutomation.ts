@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { AutomationAuditLogDTO, AutomationTaskDTO } from '@shared/types';
+import type {
+  AutomationAuditLogDTO,
+  AutomationTaskDTO,
+  ExtensionCommandDTO,
+  ExtensionHeartbeatDTO,
+  ExtensionRecentSyncDTO,
+} from '@shared/types';
 import { api } from '@/lib/api';
 
 function sortTasks(tasks: AutomationTaskDTO[]): AutomationTaskDTO[] {
@@ -27,6 +33,9 @@ const TERMINAL_STATUSES = new Set<AutomationTaskDTO['status']>([
 export function useAutomation(options: {
   onTaskSettled?: (task: AutomationTaskDTO) => void;
   onTaskWaiting?: (task: AutomationTaskDTO) => void;
+  onExtensionSync?: (payload: ExtensionRecentSyncDTO) => void;
+  onExtensionCommand?: (payload: ExtensionCommandDTO) => void;
+  onExtensionHeartbeat?: (payload: ExtensionHeartbeatDTO) => void;
 }) {
   const [tasks, setTasks] = useState<AutomationTaskDTO[]>([]);
   const [logs, setLogs] = useState<AutomationAuditLogDTO[]>([]);
@@ -36,11 +45,23 @@ export function useAutomation(options: {
   const prevStatusRef = useRef<Map<string, AutomationTaskDTO['status']>>(new Map());
   const onTaskSettledRef = useRef(options.onTaskSettled);
   const onTaskWaitingRef = useRef(options.onTaskWaiting);
+  const onExtensionSyncRef = useRef(options.onExtensionSync);
+  const onExtensionCommandRef = useRef(options.onExtensionCommand);
+  const onExtensionHeartbeatRef = useRef(options.onExtensionHeartbeat);
 
   useEffect(() => {
     onTaskSettledRef.current = options.onTaskSettled;
     onTaskWaitingRef.current = options.onTaskWaiting;
-  }, [options.onTaskSettled, options.onTaskWaiting]);
+    onExtensionSyncRef.current = options.onExtensionSync;
+    onExtensionCommandRef.current = options.onExtensionCommand;
+    onExtensionHeartbeatRef.current = options.onExtensionHeartbeat;
+  }, [
+    options.onTaskSettled,
+    options.onTaskWaiting,
+    options.onExtensionSync,
+    options.onExtensionCommand,
+    options.onExtensionHeartbeat,
+  ]);
 
   const refreshAutomation = useCallback(async () => {
     setLoading(true);
@@ -100,6 +121,22 @@ export function useAutomation(options: {
             .then((res) => setLogs(res.logs ?? []))
             .catch(() => {});
         }
+      },
+      onExtensionSync: (payload) => {
+        setSseConnected(true);
+        onExtensionSyncRef.current?.(payload);
+        api
+          .listAutomationTasks()
+          .then((res) => setLogs(res.logs ?? []))
+          .catch(() => {});
+      },
+      onExtensionCommand: (payload) => {
+        setSseConnected(true);
+        onExtensionCommandRef.current?.(payload);
+      },
+      onExtensionHeartbeat: (payload) => {
+        setSseConnected(true);
+        onExtensionHeartbeatRef.current?.(payload);
       },
     });
 

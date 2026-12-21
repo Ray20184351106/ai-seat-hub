@@ -10,11 +10,12 @@ import {
   LayoutGrid,
   Pencil,
   Plus,
-  RefreshCw,
   Search,
   ShieldCheck,
   Table2,
+  Upload,
   UserPlus,
+  Users,
 } from 'lucide-react';
 import type {
   AccountDTO,
@@ -62,6 +63,7 @@ interface DashboardPageProps {
   onNavigateAccounts: () => void;
   onNavigateMembers: (tab?: MemberExpiryFilter) => void;
   onOpenNewAccount: (preset?: { provider: 'chatgpt' | 'gemini'; planType: 'chatgpt_team' | 'google_one_family' }) => void;
+  onBatchImport: () => void;
   onEditAccount: (account: AccountDTO) => void;
   onOpenBackup: () => void;
   onInviteForAccount: (account: AccountDTO, options?: { overageWarning?: boolean }) => void;
@@ -81,6 +83,7 @@ export function DashboardPage({
   onNavigateAccounts,
   onNavigateMembers,
   onOpenNewAccount,
+  onBatchImport,
   onEditAccount,
   onOpenBackup,
   onInviteForAccount,
@@ -170,6 +173,7 @@ export function DashboardPage({
         onAddGoogleFamily={() =>
           onOpenNewAccount({ provider: 'gemini', planType: 'google_one_family' })
         }
+        onBatchImport={onBatchImport}
         onOpenBackup={onOpenBackup}
       />
     );
@@ -446,6 +450,15 @@ export function DashboardPage({
 
           <button
             type="button"
+            onClick={onBatchImport}
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span>批量导入</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => onOpenNewAccount()}
             className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
@@ -531,7 +544,7 @@ export function DashboardPage({
         /* 高密度紧凑表格视图 */
         <section className="overflow-hidden rounded-2xl border border-slate-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-slate-900">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[920px] border-collapse text-left text-xs">
+            <table className="w-full min-w-[1040px] border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50/80 text-[11px] font-semibold text-slate-500 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-400">
                   <th className="px-4 py-3">车队主号</th>
@@ -547,6 +560,7 @@ export function DashboardPage({
                   const sessionMeta = SESSION_STATUS_META[acc.sessionStatus];
                   const expiry = formatExpiryBadge(acc.expireAt);
                   const proxyLabel = formatProxyLabel(acc.proxyUrl);
+                  const reservedCount = Math.max(0, acc.reservedSeats ?? 0);
                   const activePct =
                     acc.seatLimit > 0
                       ? Math.min(100, (acc.activeSeatCount / acc.seatLimit) * 100)
@@ -554,6 +568,13 @@ export function DashboardPage({
                   const pendingPct =
                     acc.seatLimit > 0
                       ? Math.min(100 - activePct, (acc.pendingSeatCount / acc.seatLimit) * 100)
+                      : 0;
+                  const reservedPct =
+                    acc.seatLimit > 0
+                      ? Math.min(
+                          100 - activePct - pendingPct,
+                          (reservedCount / acc.seatLimit) * 100,
+                        )
                       : 0;
                   const syncing = syncingAccountIds.has(acc.id);
 
@@ -567,11 +588,14 @@ export function DashboardPage({
                           <ProviderBadgeIcon provider={acc.provider} size="sm" />
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <span className="font-semibold text-slate-900 dark:text-slate-100">
+                              <span
+                                title={acc.alias || getEmailPrefix(acc.email)}
+                                className="max-w-[165px] truncate font-semibold text-slate-900 dark:text-slate-100"
+                              >
                                 {acc.alias || getEmailPrefix(acc.email)}
                               </span>
                               <span
-                                className={`rounded px-1.5 py-0.2 text-[10px] font-medium ${
+                                className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.2 text-[10px] font-medium ${
                                   isGpt
                                     ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
                                     : 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300'
@@ -582,7 +606,7 @@ export function DashboardPage({
                               {proxyLabel && (
                                 <span
                                   title={acc.proxyUrl ?? ''}
-                                  className="rounded bg-slate-100 px-1.5 py-0.2 text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400"
+                                  className="shrink-0 whitespace-nowrap rounded bg-slate-100 px-1.5 py-0.2 text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400"
                                 >
                                   代理
                                 </span>
@@ -606,11 +630,12 @@ export function DashboardPage({
                       </td>
 
                       <td className="px-3 py-3">
-                        <div className="w-40">
-                          <div className="flex items-center justify-between text-[11px] tabular-nums">
+                        <div className="w-44">
+                          <div className="flex items-center justify-between gap-1.5 whitespace-nowrap text-[11px] tabular-nums">
                             <span className="font-medium text-slate-700 dark:text-slate-200">
                               占 {acc.activeSeatCount}
-                              {acc.pendingSeatCount > 0 ? ` · 待 ${acc.pendingSeatCount}` : ''} / {acc.seatLimit}
+                              {acc.pendingSeatCount > 0 ? ` · 待 ${acc.pendingSeatCount}` : ''}
+                              {reservedCount > 0 ? ` · 暂留 ${reservedCount}` : ''} / {acc.seatLimit}
                             </span>
                             <span
                               className={
@@ -634,7 +659,15 @@ export function DashboardPage({
                             {pendingPct > 0 && (
                               <div
                                 style={{ width: `${pendingPct}%` }}
+                                title={`待接受 ${acc.pendingSeatCount} 席`}
                                 className="h-full bg-amber-400 transition-all duration-300 dark:bg-amber-400/90"
+                              />
+                            )}
+                            {reservedPct > 0 && (
+                              <div
+                                style={{ width: `${reservedPct}%` }}
+                                title={`官方暂时保留 ${reservedCount} 席（不可用）`}
+                                className="bg-reserved-stripes h-full transition-all duration-300"
                               />
                             )}
                           </div>
@@ -676,7 +709,7 @@ export function DashboardPage({
                         </div>
                       </td>
 
-                      <td className="px-4 py-3 text-right">
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
@@ -698,18 +731,20 @@ export function DashboardPage({
                             type="button"
                             onClick={() => onSyncAccount(acc)}
                             disabled={syncing}
-                            title="同步席位"
-                            className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                            title="打开该主号专属独立 Chrome 窗口直达官方成员页核对"
+                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-[11px] font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
                           >
-                            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin text-blue-500' : ''}`} />
+                            <Users className={`h-3.5 w-3.5 ${syncing ? 'animate-pulse text-blue-500' : ''}`} />
+                            <span>成员页</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => onOpenLogin(acc)}
-                            title="打开 Edge 登录"
-                            className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                            title="打开该主号专属独立 Chrome 窗口"
+                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-[11px] font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
                           >
                             <ExternalLink className="h-3.5 w-3.5" />
+                            <span>打开 Chrome</span>
                           </button>
                           <button
                             type="button"

@@ -72,6 +72,7 @@ export function AccountDrawer({
 
   const [isSeatHost, setIsSeatHost] = useState(true);
   const [seatLimit, setSeatLimit] = useState<number>(5);
+  const [reservedSeats, setReservedSeats] = useState<number>(0);
   const [preventOverage, setPreventOverage] = useState(true);
 
   const [proxyUrl, setProxyUrl] = useState('');
@@ -102,6 +103,7 @@ export function AccountDrawer({
       setRecoveryEmail(editingAccount.recoveryEmail ?? '');
       setIsSeatHost(editingAccount.isSeatHost);
       setSeatLimit(editingAccount.seatLimit);
+      setReservedSeats(Math.max(0, editingAccount.reservedSeats ?? 0));
       setPreventOverage(editingAccount.preventOverage);
       setProxyUrl(editingAccount.proxyUrl ?? '');
       setTags(editingAccount.tags ?? []);
@@ -120,6 +122,7 @@ export function AccountDrawer({
       setRecoveryEmail('');
       setIsSeatHost(preset?.isSeatHost ?? meta.defaultIsSeatHost);
       setSeatLimit(preset?.seatLimit ?? meta.defaultSeatLimit);
+      setReservedSeats(0);
       setPreventOverage(true);
       setProxyUrl('');
       setTags([]);
@@ -185,6 +188,7 @@ export function AccountDrawer({
       : tags;
 
     const normalizedSeatLimit = isSeatHost ? Math.max(1, Number(seatLimit) || 1) : 0;
+    const normalizedReservedSeats = isSeatHost ? Math.max(0, Math.floor(Number(reservedSeats) || 0)) : 0;
 
     setSubmitting(true);
     try {
@@ -200,6 +204,7 @@ export function AccountDrawer({
           status,
           expireAt: expireAt.trim() || null,
           seatLimit: normalizedSeatLimit,
+          reservedSeats: normalizedReservedSeats,
           preventOverage,
           proxyUrl: proxyUrl.trim() || null,
           tags: finalTags,
@@ -235,6 +240,7 @@ export function AccountDrawer({
           status,
           expireAt: expireAt.trim() || null,
           seatLimit: normalizedSeatLimit,
+          reservedSeats: normalizedReservedSeats,
           preventOverage,
           proxyUrl: proxyUrl.trim() || null,
           tags: finalTags,
@@ -552,7 +558,7 @@ export function AccountDrawer({
                     作为车队主号（开启席位槽位管理）
                   </div>
                   <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                    开启后将显示在首页车队矩阵中，支持成员槽位可视化、智能选车邀请与自动同步
+                    开启后将显示在首页车队矩阵中，支持成员槽位可视化、智能选车邀请与独立 Chrome 直达核对
                   </div>
                 </div>
                 <input
@@ -603,6 +609,30 @@ export function AccountDrawer({
                         onChange={(e) => setSeatLimit(Math.max(1, Number(e.target.value) || 1))}
                         className="w-16 rounded-lg border border-slate-200 bg-white px-2 py-1 text-center text-xs font-semibold tabular-nums text-slate-900 outline-none focus:border-slate-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                       />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        暂留不可用席位
+                      </label>
+                      <p className="text-[11px] text-slate-400 dark:text-slate-500">
+                        官方暂时保留中不可发车的席位，可由 Chrome 插件自动同步，也可手动调整
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={0}
+                        max={500}
+                        value={reservedSeats}
+                        onChange={(e) =>
+                          setReservedSeats(Math.max(0, Math.floor(Number(e.target.value) || 0)))
+                        }
+                        className="w-16 rounded-lg border border-slate-200 bg-white px-2 py-1 text-center text-xs font-semibold tabular-nums text-slate-900 outline-none focus:border-slate-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                      />
+                      <span className="text-xs text-slate-500 dark:text-slate-400">席</span>
                     </div>
                   </div>
 

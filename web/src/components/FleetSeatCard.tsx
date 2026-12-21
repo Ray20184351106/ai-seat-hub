@@ -9,10 +9,10 @@ import {
   Lock,
   Pencil,
   Plus,
-  RefreshCw,
   ShieldCheck,
   Undo2,
   UserPlus,
+  Users,
 } from 'lucide-react';
 import type { AccountDTO, SeatMemberDTO, TotpCodeDTO } from '@shared/types';
 import {
@@ -72,14 +72,23 @@ export function FleetSeatCard({
   const seatLimit = Math.max(0, account.seatLimit);
   const usedCount = account.activeSeatCount;
   const pendingCount = account.pendingSeatCount;
+  const reservedCount = Math.max(0, account.reservedSeats ?? 0);
   const freeCount = account.freeSeatCount;
-  const totalOccupied = usedCount + pendingCount;
+  const totalOccupied = usedCount + pendingCount + reservedCount;
 
   const activePct = seatLimit > 0 ? Math.min(100, (usedCount / seatLimit) * 100) : 0;
   const pendingPct =
     seatLimit > 0 ? Math.min(100 - activePct, (pendingCount / seatLimit) * 100) : 0;
+  const reservedPct =
+    seatLimit > 0
+      ? Math.min(100 - activePct - pendingPct, (reservedCount / seatLimit) * 100)
+      : 0;
 
-  // 展示空位槽位数量（上限 6 个占位卡片防止超高额度卡片过度拉伸，超出时合并为一个快捷槽位）
+  // 展示暂留与空位槽位数量（超大配额自动折叠合并，防止卡片过度拉伸）
+  const reservedSlotRenderCount = reservedCount <= 4 ? reservedCount : 2;
+  const collapsedReservedSlots =
+    reservedCount > 4 ? reservedCount - reservedSlotRenderCount : 0;
+
   const freeSlotRenderCount = freeCount <= 6 ? freeCount : 3;
   const collapsedFreeSlots = freeCount > 6 ? freeCount - freeSlotRenderCount : 0;
 
@@ -155,7 +164,7 @@ export function FleetSeatCard({
                 </button>
                 <span
                   className="inline-flex items-center gap-1 text-[11px] text-slate-400 dark:text-slate-500"
-                  title={account.lastSyncedAt ? `上次同步：${account.lastSyncedAt}` : '尚未同步过官方席位'}
+                  title={account.lastSyncedAt ? `上次打开核对：${account.lastSyncedAt}` : '尚未打开专属 Chrome 核对'}
                 >
                   <Clock className="h-3 w-3" />
                   <span>{formatRelativeTime(account.lastSyncedAt)}</span>
@@ -208,31 +217,31 @@ export function FleetSeatCard({
             <TotpPill totp={totp} hasTotp={account.hasTotp} size="sm" />
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
               onClick={() => onOpenLogin(account)}
-              title="启动该车队专属 Edge 容器登录"
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-white hover:text-slate-900 hover:shadow-xs dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+              title="打开该主号专属独立 Google Chrome 窗口（独立配置目录防串号）"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-white hover:text-slate-900 hover:shadow-xs dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               <ExternalLink className="h-3.5 w-3.5" />
-              <span>Edge</span>
+              <span>打开 Chrome</span>
             </button>
             <button
               type="button"
               onClick={() => onSync(account)}
               disabled={isSyncing}
-              title="从官方成员页自动同步真实席位状态"
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-white hover:text-slate-900 hover:shadow-xs disabled:opacity-60 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+              title="打开该主号专属独立 Chrome 窗口直达官方成员页核对"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-white hover:text-slate-900 hover:shadow-xs disabled:opacity-60 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin text-blue-500' : ''}`} />
-              <span>同步</span>
+              <Users className={`h-3.5 w-3.5 ${isSyncing ? 'animate-pulse text-blue-500' : ''}`} />
+              <span>成员页</span>
             </button>
             <button
               type="button"
               onClick={() => onEditAccount(account)}
               title="编辑车队主号配置、凭证、席位上限与代理"
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-white hover:text-slate-900 hover:shadow-xs dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-white hover:text-slate-900 hover:shadow-xs dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               <Pencil className="h-3.5 w-3.5" />
               <span>编辑</span>
@@ -243,7 +252,7 @@ export function FleetSeatCard({
         {/* 席位占用进度条与容量统计 */}
         <div className="mt-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 tabular-nums">
+            <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
               <span className="font-medium text-slate-700 dark:text-slate-200">
                 已占 <strong className="font-semibold text-slate-900 dark:text-white">{usedCount}</strong>
               </span>
@@ -255,13 +264,25 @@ export function FleetSeatCard({
                   </span>
                 </>
               )}
+              {reservedCount > 0 && (
+                <>
+                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                  <span
+                    title="官方暂时保留中，当前不可用、不可发车"
+                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                  >
+                    <Lock className="h-2.5 w-2.5 text-slate-400" />
+                    <span>暂留 {reservedCount}</span>
+                  </span>
+                </>
+              )}
               <span className="text-slate-300 dark:text-slate-700">/</span>
               <span className="text-slate-500 dark:text-slate-400">
                 上限 {seatLimit} 席
               </span>
               {freeCount > 0 ? (
                 <span
-                  className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                  className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                     isChatGpt
                       ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
                       : 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300'
@@ -270,8 +291,8 @@ export function FleetSeatCard({
                   空 {freeCount} 席
                 </span>
               ) : (
-                <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-600 dark:bg-rose-500/15 dark:text-rose-300">
-                  已满载
+                <span className="whitespace-nowrap rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-600 dark:bg-rose-500/15 dark:text-rose-300">
+                  {reservedCount > 0 ? '已满 · 0 可用' : '已满载'}
                 </span>
               )}
             </div>
@@ -315,7 +336,15 @@ export function FleetSeatCard({
             {pendingPct > 0 && (
               <div
                 style={{ width: `${pendingPct}%` }}
+                title={`待接受邀请 ${pendingCount} 席`}
                 className="h-full bg-amber-400 transition-all duration-300 dark:bg-amber-400/90"
+              />
+            )}
+            {reservedPct > 0 && (
+              <div
+                style={{ width: `${reservedPct}%` }}
+                title={`官方暂时保留 ${reservedCount} 席（不可用）`}
+                className="bg-reserved-stripes h-full transition-all duration-300"
               />
             )}
           </div>
@@ -457,7 +486,28 @@ export function FleetSeatCard({
             );
           })}
 
-          {/* 3. 空余可售槽位 */}
+          {/* 3. 官方暂时保留（不可用）锁定槽位 */}
+          {Array.from({ length: reservedSlotRenderCount }).map((_, idx) => (
+            <div
+              key={`reserved-${idx}`}
+              title="官方暂时保留中，当前不可用、不可发车（待官方释放后自动恢复可用）"
+              className="flex min-h-[76px] cursor-not-allowed select-none flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-slate-300/90 bg-slate-100/80 p-2.5 text-center text-slate-500 dark:border-slate-700 dark:bg-slate-800/55 dark:text-slate-400"
+            >
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-200/85 text-slate-500 dark:bg-slate-700/90 dark:text-slate-300">
+                <Lock className="h-3 w-3" />
+              </span>
+              <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                {collapsedReservedSlots > 0 && idx === reservedSlotRenderCount - 1
+                  ? `还有 ${collapsedReservedSlots + 1} 个暂时保留`
+                  : '暂时保留'}
+              </span>
+              <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                官方锁定 · 不可发车
+              </span>
+            </div>
+          ))}
+
+          {/* 4. 空余可售槽位 */}
           {Array.from({ length: freeSlotRenderCount }).map((_, idx) => (
             <button
               key={`free-${idx}`}
@@ -500,8 +550,8 @@ export function FleetSeatCard({
               <Lock className="h-3.5 w-3.5 shrink-0" />
               <span>
                 {account.preventOverage
-                  ? `已达席位上限（${totalOccupied}/${seatLimit}）· 防超发保护已锁定`
-                  : `已满载（${totalOccupied}/${seatLimit}）· 点击仍可继续邀请`}
+                  ? `已达席位上限（${totalOccupied}/${seatLimit}${reservedCount > 0 ? `，含暂留 ${reservedCount} 席` : ''}）· 防超发保护已锁定`
+                  : `已满载（${totalOccupied}/${seatLimit}${reservedCount > 0 ? `，含暂留 ${reservedCount} 席` : ''}）· 点击仍可继续邀请`}
               </span>
             </span>
             <span className="shrink-0 text-[11px] underline decoration-current/40 underline-offset-2">

@@ -92,7 +92,7 @@ export function HumanVerificationBanner({
               )}
             </div>
             <p className="mt-1 text-xs leading-relaxed text-amber-900/85 dark:text-amber-200/85">
-              {task.waitingReason || task.stepMessage || '请在弹出的 Edge 窗口中完成登录或人机验证，然后点击右侧按钮继续。'}
+              {task.waitingReason || task.stepMessage || '请在弹出的 Google Chrome 窗口中完成登录或验证，然后点击右侧按钮继续。'}
             </p>
           </div>
         </div>
@@ -136,7 +136,7 @@ export function HumanVerificationBanner({
           <button
             type="button"
             onClick={onOpenDrawer}
-            title="打开任务中心查看完整实时日志"
+            title="打开直达日志查看完整记录"
             className="inline-flex items-center gap-1 rounded-xl px-2 py-1.5 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
           >
             <ExternalLink className="h-3.5 w-3.5" />

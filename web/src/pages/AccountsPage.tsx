@@ -6,9 +6,10 @@ import {
   Globe,
   Pencil,
   Plus,
-  RefreshCw,
   Search,
   Trash2,
+  Upload,
+  Users,
 } from 'lucide-react';
 import type {
   AccountDTO,
@@ -34,6 +35,7 @@ interface AccountsPageProps {
   totpMap: Record<string, TotpCodeDTO>;
   syncingAccountIds: Set<string>;
   onAddAccount: () => void;
+  onBatchImport: () => void;
   onEditAccount: (account: AccountDTO) => void;
   onDeleteAccount: (account: AccountDTO) => void;
   onSyncAccount: (account: AccountDTO) => void;
@@ -45,6 +47,7 @@ export function AccountsPage({
   totpMap,
   syncingAccountIds,
   onAddAccount,
+  onBatchImport,
   onEditAccount,
   onDeleteAccount,
   onSyncAccount,
@@ -169,6 +172,15 @@ export function AccountsPage({
 
           <button
             type="button"
+            onClick={onBatchImport}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span>批量导入</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onAddAccount}
             className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
           >
@@ -202,15 +214,15 @@ export function AccountsPage({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1040px] border-collapse text-left text-xs">
+            <table className="w-full min-w-[1000px] border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50/80 text-[11px] font-semibold text-slate-500 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-400">
-                  <th className="whitespace-nowrap px-4 py-3">账号 / 别名</th>
-                  <th className="whitespace-nowrap px-3 py-3">套餐与类型</th>
-                  <th className="whitespace-nowrap px-3 py-3">密码与实时 2FA</th>
-                  <th className="whitespace-nowrap px-3 py-3">状态 / 到期日</th>
-                  <th className="whitespace-nowrap px-3 py-3">标签与备注</th>
-                  <th className="whitespace-nowrap px-4 py-3 text-right">操作</th>
+                  <th className="whitespace-nowrap px-3.5 py-3">账号 / 别名</th>
+                  <th className="whitespace-nowrap px-2.5 py-3">套餐与类型</th>
+                  <th className="whitespace-nowrap px-2.5 py-3">密码与实时 2FA</th>
+                  <th className="whitespace-nowrap px-2.5 py-3">状态 / 到期日</th>
+                  <th className="whitespace-nowrap px-2.5 py-3">标签与备注</th>
+                  <th className="whitespace-nowrap px-3.5 py-3 text-right">操作</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -227,20 +239,23 @@ export function AccountsPage({
                       key={acc.id}
                       className="transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
                     >
-                      <td className="px-4 py-3">
-                        <div className="flex items-start gap-2.5">
+                      <td className="px-3.5 py-3">
+                        <div className="flex items-start gap-2">
                           <ProviderBadgeIcon provider={acc.provider} size="sm" />
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <span className="font-semibold text-slate-900 dark:text-slate-100">
+                              <span
+                                title={acc.alias || getEmailPrefix(acc.email)}
+                                className="max-w-[160px] truncate font-semibold text-slate-900 dark:text-slate-100"
+                              >
                                 {acc.alias || getEmailPrefix(acc.email)}
                               </span>
                               {proxyLabel && (
                                 <span
                                   title={`独立代理：${acc.proxyUrl}`}
-                                  className="inline-flex items-center gap-0.5 rounded bg-slate-100 px-1.5 py-0.2 text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400"
+                                  className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-slate-100 px-1.5 py-0.2 text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400"
                                 >
-                                  <Globe className="h-2.5 w-2.5" />
+                                  <Globe className="h-2.5 w-2.5 shrink-0" />
                                   代理
                                 </span>
                               )}
@@ -249,7 +264,7 @@ export function AccountsPage({
                               type="button"
                               onClick={() => void handleCopyEmail(acc)}
                               title={`点击复制邮箱：${acc.email}`}
-                              className="mt-0.5 inline-flex max-w-[230px] items-center gap-1 text-left text-[11px] text-slate-500 transition-colors hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+                              className="mt-0.5 inline-flex max-w-[190px] items-center gap-1 text-left text-[11px] text-slate-500 transition-colors hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
                             >
                               <span className="truncate">{acc.email}</span>
                               {copiedId === acc.id ? (
@@ -259,7 +274,7 @@ export function AccountsPage({
                               )}
                             </button>
                             {acc.recoveryEmail && (
-                              <div className="mt-0.5 text-[10px] text-slate-400 dark:text-slate-500">
+                              <div className="mt-0.5 max-w-[190px] truncate text-[10px] text-slate-400 dark:text-slate-500">
                                 辅助：{acc.recoveryEmail}
                               </div>
                             )}
@@ -267,7 +282,7 @@ export function AccountsPage({
                         </div>
                       </td>
 
-                      <td className="px-3 py-3">
+                      <td className="px-2.5 py-3">
                         <div className="flex flex-col items-start gap-1">
                           <span
                             className={`inline-flex items-center whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-medium ${
@@ -281,7 +296,8 @@ export function AccountsPage({
                           {acc.isSeatHost ? (
                             <span className="whitespace-nowrap text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
                               车队主号 · 占 {acc.activeSeatCount}
-                              {acc.pendingSeatCount > 0 ? `+${acc.pendingSeatCount}` : ''} / {acc.seatLimit} 席
+                              {acc.pendingSeatCount > 0 ? `+${acc.pendingSeatCount}` : ''}
+                              {acc.reservedSeats > 0 ? ` · 暂留 ${acc.reservedSeats}` : ''} / {acc.seatLimit} 席
                             </span>
                           ) : (
                             <span className="whitespace-nowrap text-[11px] text-slate-400 dark:text-slate-500">
@@ -291,14 +307,14 @@ export function AccountsPage({
                         </div>
                       </td>
 
-                      <td className="px-3 py-3">
+                      <td className="px-2.5 py-3">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <PasswordPill accountId={acc.id} hasPassword={acc.hasPassword} size="sm" />
                           <TotpPill totp={totpMap[acc.id] ?? null} hasTotp={acc.hasTotp} size="sm" />
                         </div>
                       </td>
 
-                      <td className="px-3 py-3">
+                      <td className="px-2.5 py-3">
                         <div className="flex flex-col items-start gap-1">
                           <span
                             className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-medium ${statusMeta.badgeClass}`}
@@ -331,7 +347,7 @@ export function AccountsPage({
                         </div>
                       </td>
 
-                      <td className="max-w-[190px] px-3 py-3">
+                      <td className="max-w-[150px] px-2.5 py-3">
                         <div className="flex flex-wrap gap-1">
                           {acc.tags.slice(0, 3).map((tag) => (
                             <span
@@ -355,27 +371,29 @@ export function AccountsPage({
                         )}
                       </td>
 
-                      <td className="px-4 py-3 text-right">
-                        <div className="inline-flex items-center gap-1">
+                      <td className="whitespace-nowrap px-3.5 py-3 text-right">
+                        <div className="inline-flex items-center gap-0.5">
                           <button
                             type="button"
                             onClick={() => onOpenLogin(acc)}
-                            title="打开专属 Edge 登录"
-                            className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                            title="打开该主号专属独立 Chrome 窗口"
+                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1.5 text-[11px] font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
                           >
                             <ExternalLink className="h-3.5 w-3.5" />
+                            <span>打开 Chrome</span>
                           </button>
                           {acc.isSeatHost && (
                             <button
                               type="button"
                               onClick={() => onSyncAccount(acc)}
                               disabled={syncing}
-                              title="同步车队席位"
-                              className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                              title="打开该主号专属独立 Chrome 窗口直达官方成员页核对"
+                              className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1.5 text-[11px] font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
                             >
-                              <RefreshCw
-                                className={`h-3.5 w-3.5 ${syncing ? 'animate-spin text-blue-500' : ''}`}
+                              <Users
+                                className={`h-3.5 w-3.5 ${syncing ? 'animate-pulse text-blue-500' : ''}`}
                               />
+                              <span>成员页</span>
                             </button>
                           )}
                           <button

@@ -1,15 +1,17 @@
-import { ArrowRight, Lock, ShieldCheck, Upload, Zap } from 'lucide-react';
+import { ArrowRight, FileSpreadsheet, Lock, ShieldCheck, Upload, Zap } from 'lucide-react';
 import { AppLogoMark, ChatGptMark, GeminiMark } from './BrandIcons';
 
 interface EmptyStateGuideProps {
   onAddChatGptTeam: () => void;
   onAddGoogleFamily: () => void;
+  onBatchImport: () => void;
   onOpenBackup: () => void;
 }
 
 export function EmptyStateGuide({
   onAddChatGptTeam,
   onAddGoogleFamily,
+  onBatchImport,
   onOpenBackup,
 }: EmptyStateGuideProps) {
   return (
@@ -20,7 +22,7 @@ export function EmptyStateGuide({
           欢迎使用 AI 席位管家
         </h2>
         <p className="mt-2 max-w-xl text-sm leading-relaxed text-slate-500 dark:text-slate-400">
-          一站式纳管 ChatGPT Team 车队、Google 家庭组与独立账号。本地 AES-256 加密存储密码与 2FA 密钥，内置专属 Edge 隔离登录与防超发保护，添加你的第一个主号即可开始调度。
+          一站式纳管 ChatGPT Team 车队、Google 家庭组与独立账号。本地 AES-256 加密存储密码与实时 2FA，独立 Google Chrome 一键直达防串号，搭配席位可视化与防超发台账，添加你的第一个主号即可开始调度。
         </p>
 
         <div className="mt-6 flex flex-wrap items-center justify-center gap-4 text-xs text-slate-500 dark:text-slate-400">
@@ -30,11 +32,11 @@ export function EmptyStateGuide({
           </span>
           <span className="inline-flex items-center gap-1.5">
             <ShieldCheck className="h-3.5 w-3.5 text-indigo-500" />
-            <span>满员防超发自动拦截</span>
+            <span>独立 Google Chrome 一键直达</span>
           </span>
           <span className="inline-flex items-center gap-1.5">
             <Zap className="h-3.5 w-3.5 text-amber-500" />
-            <span>智能选车一键邀请</span>
+            <span>席位可视化与防超发台账</span>
           </span>
         </div>
       </div>
@@ -72,7 +74,7 @@ export function EmptyStateGuide({
             添加 Google 家庭组
           </h3>
           <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-            默认 6 席位上限，支持独立代理与人机协同验证
+            默认 6 席位上限，独立 Chrome 隔离目录与自定义代理
           </p>
           <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
             <span>立即创建</span>
@@ -98,6 +100,17 @@ export function EmptyStateGuide({
             <span>选择备份文件</span>
             <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
           </span>
+        </button>
+      </div>
+      <div className="mt-5 flex justify-center">
+        <button
+          type="button"
+          onClick={onBatchImport}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-slate-50/80 px-4 py-2 text-xs font-medium text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+        >
+          <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+          <span>已有 ---- 格式多行账号文本？点击批量粘贴导入</span>
+          <ArrowRight className="h-3.5 w-3.5" />
         </button>
       </div>
     </div>
