@@ -1,0 +1,477 @@
+/* AI 席位管家同步助手 — 独立隔离悬浮样式（零污染宿主页面） */
+
+#ai-seat-hub-ext-root {
+  all: initial;
+  position: fixed !important;
+  right: 20px !important;
+  bottom: 20px !important;
+  z-index: 2147483640 !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif !important;
+  font-size: 13px !important;
+  line-height: 1.45 !important;
+  color: #0f172a !important;
+  box-sizing: border-box !important;
+}
+
+#ai-seat-hub-ext-root *,
+#ai-seat-hub-ext-root *::before,
+#ai-seat-hub-ext-root *::after {
+  box-sizing: border-box !important;
+  font-family: inherit !important;
+}
+
+/* Collapsed floating pill */
+.ai-seat-hub-pill {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding: 9px 14px !important;
+  border-radius: 9999px !important;
+  background: #ffffff !important;
+  border: 1px solid rgba(15, 23, 42, 0.14) !important;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.08) !important;
+  color: #0f172a !important;
+  cursor: pointer !important;
+  font-weight: 600 !important;
+  font-size: 13px !important;
+  transition: transform 0.16s ease, box-shadow 0.16s ease !important;
+}
+
+.ai-seat-hub-pill:hover {
+  transform: translateY(-1px) !important;
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.18) !important;
+}
+
+.ai-seat-hub-pill-brand {
+  width: 10px !important;
+  height: 10px !important;
+  border-radius: 9999px !important;
+  background: linear-gradient(135deg, #10a37f, #4285f4) !important;
+  flex-shrink: 0 !important;
+}
+
+.ai-seat-hub-pill-count {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  min-width: 18px !important;
+  height: 18px !important;
+  padding: 0 5px !important;
+  border-radius: 9999px !important;
+  background: #ef4444 !important;
+  color: #ffffff !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  font-variant-numeric: tabular-nums !important;
+}
+
+/* Expanded assistant card */
+.ai-seat-hub-card {
+  width: 332px !important;
+  max-height: calc(100vh - 48px) !important;
+  display: flex !important;
+  flex-direction: column !important;
+  background: #ffffff !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  border-radius: 16px !important;
+  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.08) !important;
+  overflow: hidden !important;
+}
+
+.ai-seat-hub-accent {
+  height: 3px !important;
+  width: 100% !important;
+  background: linear-gradient(90deg, #10a37f 0%, #2563eb 55%, #7c3aed 100%) !important;
+  flex-shrink: 0 !important;
+}
+
+.ai-seat-hub-header {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  padding: 11px 13px 10px !important;
+  border-bottom: 1px solid #f1f5f9 !important;
+  background: #f8fafc !important;
+}
+
+.ai-seat-hub-title-wrap {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  min-width: 0 !important;
+}
+
+.ai-seat-hub-title {
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  color: #0f172a !important;
+  white-space: nowrap !important;
+}
+
+.ai-seat-hub-status-pill {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+  padding: 2px 7px !important;
+  border-radius: 9999px !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  white-space: nowrap !important;
+}
+
+.ai-seat-hub-status-online {
+  background: #ecfdf5 !important;
+  color: #047857 !important;
+  border: 1px solid #a7f3d0 !important;
+}
+
+.ai-seat-hub-status-offline {
+  background: #fff1f2 !important;
+  color: #be123c !important;
+  border: 1px solid #fecdd3 !important;
+}
+
+.ai-seat-hub-status-dot {
+  width: 6px !important;
+  height: 6px !important;
+  border-radius: 9999px !important;
+  background: currentColor !important;
+}
+
+.ai-seat-hub-icon-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 26px !important;
+  height: 26px !important;
+  border-radius: 8px !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  color: #64748b !important;
+  cursor: pointer !important;
+  font-size: 14px !important;
+  font-weight: 700 !important;
+  line-height: 1 !important;
+  padding: 0 !important;
+}
+
+.ai-seat-hub-icon-btn:hover {
+  background: #e2e8f0 !important;
+  color: #0f172a !important;
+}
+
+.ai-seat-hub-body {
+  padding: 12px 13px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 10px !important;
+  overflow-y: auto !important;
+}
+
+.ai-seat-hub-meta-row {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  font-size: 12px !important;
+  color: #475569 !important;
+}
+
+.ai-seat-hub-badge {
+  display: inline-flex !important;
+  align-items: center !important;
+  padding: 2px 8px !important;
+  border-radius: 6px !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  white-space: nowrap !important;
+  max-width: 190px !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
+.ai-seat-hub-badge-chatgpt {
+  background: #ecfdf5 !important;
+  color: #065f46 !important;
+  border: 1px solid #a7f3d0 !important;
+}
+
+.ai-seat-hub-badge-gemini {
+  background: #eff6ff !important;
+  color: #1d4ed8 !important;
+  border: 1px solid #bfdbfe !important;
+}
+
+.ai-seat-hub-stats {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  padding: 8px 10px !important;
+  border-radius: 10px !important;
+  background: #f8fafc !important;
+  border: 1px solid #e2e8f0 !important;
+  font-size: 12px !important;
+  color: #334155 !important;
+  font-variant-numeric: tabular-nums !important;
+}
+
+.ai-seat-hub-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 5px !important;
+  padding: 7px 11px !important;
+  border-radius: 9px !important;
+  border: 1px solid transparent !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  cursor: pointer !important;
+  transition: background 0.15s ease, opacity 0.15s ease !important;
+  white-space: nowrap !important;
+}
+
+.ai-seat-hub-btn:disabled {
+  opacity: 0.55 !important;
+  cursor: not-allowed !important;
+}
+
+.ai-seat-hub-btn-primary {
+  width: 100% !important;
+  background: #0f172a !important;
+  color: #ffffff !important;
+}
+
+.ai-seat-hub-btn-primary:hover:not(:disabled) {
+  background: #1e293b !important;
+}
+
+.ai-seat-hub-btn-emerald {
+  background: #10a37f !important;
+  color: #ffffff !important;
+}
+
+.ai-seat-hub-btn-emerald:hover:not(:disabled) {
+  background: #0d8f6f !important;
+}
+
+.ai-seat-hub-btn-rose {
+  background: #e11d48 !important;
+  color: #ffffff !important;
+}
+
+.ai-seat-hub-btn-rose:hover:not(:disabled) {
+  background: #be123c !important;
+}
+
+.ai-seat-hub-btn-ghost {
+  background: #ffffff !important;
+  color: #475569 !important;
+  border: 1px solid #cbd5e1 !important;
+  padding: 5px 9px !important;
+  font-size: 11px !important;
+}
+
+.ai-seat-hub-btn-ghost:hover:not(:disabled) {
+  background: #f1f5f9 !important;
+  color: #0f172a !important;
+}
+
+.ai-seat-hub-notice {
+  padding: 7px 10px !important;
+  border-radius: 9px !important;
+  font-size: 12px !important;
+  line-height: 1.45 !important;
+  word-break: break-word !important;
+}
+
+.ai-seat-hub-notice-info {
+  background: #f1f5f9 !important;
+  color: #334155 !important;
+  border: 1px solid #e2e8f0 !important;
+}
+
+.ai-seat-hub-notice-success {
+  background: #ecfdf5 !important;
+  color: #065f46 !important;
+  border: 1px solid #a7f3d0 !important;
+}
+
+.ai-seat-hub-notice-warn {
+  background: #fffbeb !important;
+  color: #92400e !important;
+  border: 1px solid #fde68a !important;
+}
+
+.ai-seat-hub-notice-error {
+  background: #fff1f2 !important;
+  color: #9f1239 !important;
+  border: 1px solid #fecdd3 !important;
+}
+
+/* Commands list */
+.ai-seat-hub-section-title {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  color: #64748b !important;
+  letter-spacing: 0.02em !important;
+}
+
+.ai-seat-hub-cmd-list {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 8px !important;
+}
+
+.ai-seat-hub-cmd-card {
+  padding: 9px 10px !important;
+  border-radius: 10px !important;
+  border: 1px solid #e2e8f0 !important;
+  background: #ffffff !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 7px !important;
+}
+
+.ai-seat-hub-cmd-invite {
+  border-color: #a7f3d0 !important;
+  background: #f0fdf9 !important;
+}
+
+.ai-seat-hub-cmd-revoke {
+  border-color: #fde68a !important;
+  background: #fffdf2 !important;
+}
+
+.ai-seat-hub-cmd-remove {
+  border-color: #fecdd3 !important;
+  background: #fff5f6 !important;
+}
+
+.ai-seat-hub-cmd-head {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 6px !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  color: #0f172a !important;
+}
+
+.ai-seat-hub-email-chips {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 4px !important;
+}
+
+.ai-seat-hub-email-chip {
+  padding: 2px 7px !important;
+  border-radius: 6px !important;
+  background: rgba(255, 255, 255, 0.9) !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  font-size: 11px !important;
+  color: #1e293b !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
+  word-break: break-all !important;
+}
+
+.ai-seat-hub-cmd-actions {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+}
+
+.ai-seat-hub-footer {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  padding: 8px 13px !important;
+  border-top: 1px solid #f1f5f9 !important;
+  background: #f8fafc !important;
+  font-size: 11px !important;
+  color: #64748b !important;
+}
+
+.ai-seat-hub-link-btn {
+  background: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+  color: #2563eb !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  cursor: pointer !important;
+}
+
+.ai-seat-hub-link-btn:hover {
+  text-decoration: underline !important;
+}
+
+/* Official Send Button Highlight (NEVER auto-clicked — human confirms) */
+@keyframes aiSeatHubSendPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 3px rgba(16, 163, 127, 0.95), 0 0 0 8px rgba(16, 163, 127, 0.28) !important;
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(16, 163, 127, 1), 0 0 0 13px rgba(16, 163, 127, 0.12) !important;
+  }
+}
+
+.ai-seat-hub-send-highlight {
+  outline: 2px solid #10a37f !important;
+  outline-offset: 2px !important;
+  animation: aiSeatHubSendPulse 1.4s ease-in-out infinite !important;
+}
+
+.ai-seat-hub-send-badge {
+  all: initial;
+  position: fixed !important;
+  z-index: 2147483645 !important;
+  pointer-events: none !important;
+  padding: 6px 11px !important;
+  border-radius: 9999px !important;
+  background: #047857 !important;
+  color: #ffffff !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  box-shadow: 0 8px 20px rgba(4, 120, 87, 0.35) !important;
+  white-space: nowrap !important;
+}
+
+/* Target Member Row Highlight (Revoke / Remove locator) */
+@keyframes aiSeatHubTargetPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.9), 0 0 0 8px rgba(225, 29, 72, 0.22) !important;
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(225, 29, 72, 1), 0 0 0 13px rgba(225, 29, 72, 0.08) !important;
+  }
+}
+
+.ai-seat-hub-target-highlight {
+  outline: 2px solid #e11d48 !important;
+  outline-offset: 2px !important;
+  border-radius: 8px !important;
+  background-color: rgba(255, 228, 230, 0.45) !important;
+  animation: aiSeatHubTargetPulse 1.5s ease-in-out infinite !important;
+}
+
+.ai-seat-hub-target-badge {
+  all: initial;
+  position: fixed !important;
+  z-index: 2147483645 !important;
+  pointer-events: none !important;
+  padding: 5px 10px !important;
+  border-radius: 9999px !important;
+  background: #e11d48 !important;
+  color: #ffffff !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  box-shadow: 0 8px 20px rgba(225, 29, 72, 0.35) !important;
+  white-space: nowrap !important;
+}

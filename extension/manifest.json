@@ -1,0 +1,50 @@
+{
+  "manifest_version": 3,
+  "name": "AI 席位管家同步助手",
+  "version": "1.0.0",
+  "description": "连接本地 AI 席位管家（127.0.0.1:3845），在普通 Chrome 成员页无损同步席位、一键填表邀请（人工确认发送）并高亮定位待处理成员。",
+  "permissions": ["storage", "tabs", "scripting"],
+  "host_permissions": [
+    "http://127.0.0.1:3845/*",
+    "http://localhost:3845/*",
+    "https://chatgpt.com/*",
+    "https://*.chatgpt.com/*",
+    "https://admin.openai.com/*",
+    "https://chat.openai.com/*",
+    "https://*.openai.com/*",
+    "https://myaccount.google.com/*",
+    "https://families.google.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "AI 席位管家同步助手",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://*.chatgpt.com/*",
+        "https://admin.openai.com/*",
+        "https://chat.openai.com/*",
+        "https://myaccount.google.com/family*",
+        "https://families.google.com/*"
+      ],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

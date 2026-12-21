@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI 席位管家同步助手</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="popup-shell">
+      <div class="accent-bar"></div>
+
+      <header class="header">
+        <div class="brand">
+          <img src="icons/icon48.png" alt="AI 席位管家" class="brand-icon" />
+          <div class="brand-text">
+            <div class="brand-title-row">
+              <span class="brand-title">AI 席位管家</span>
+              <span class="version-tag">v1.0.0</span>
+            </div>
+            <div id="statusBadge" class="status-pill status-checking">
+              <span class="status-dot"></span>
+              <span id="statusText">正在检测连接...</span>
+            </div>
+          </div>
+        </div>
+        <button id="openPlatformBtn" type="button" class="btn-outline-sm">打开平台 ↗</button>
+      </header>
+
+      <main class="content">
+        <!-- Profile-level account binding -->
+        <section class="card">
+          <div class="card-head">
+            <span class="card-title">当前 Chrome 配置主号绑定</span>
+            <span class="card-hint">独立隔离存储</span>
+          </div>
+
+          <div class="field">
+            <label for="chatgptSelect" class="field-label">
+              <span class="dot dot-emerald"></span>ChatGPT Team 主号
+            </label>
+            <select id="chatgptSelect" class="select-input">
+              <option value="">自动识别（按页面 Owner 邮箱匹配）</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="geminiSelect" class="field-label">
+              <span class="dot dot-blue"></span>Google 家庭组主号
+            </label>
+            <select id="geminiSelect" class="select-input">
+              <option value="">自动识别（按页面管理员邮箱匹配）</option>
+            </select>
+          </div>
+        </section>
+
+        <!-- Sync controls -->
+        <section class="card">
+          <div class="toggle-row">
+            <div class="toggle-info">
+              <div class="toggle-title">打开成员页自动同步</div>
+              <div class="toggle-desc">页面成员列表有变化时防抖自动回传本地台账</div>
+            </div>
+            <label class="switch" aria-label="打开成员页自动同步">
+              <input id="autoSyncToggle" type="checkbox" checked />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <button id="syncNowBtn" type="button" class="btn-primary">
+            🔄 立即同步当前标签页
+          </button>
+
+          <div id="feedbackBox" class="feedback hidden"></div>
+        </section>
+
+        <!-- Pending commands & last sync -->
+        <section class="card">
+          <div class="summary-row">
+            <span class="summary-label">待处理平台指令</span>
+            <span id="pendingCmdBadge" class="count-pill count-zero">0 条</span>
+          </div>
+          <div id="pendingCmdList" class="cmd-preview-list hidden"></div>
+
+          <div class="divider"></div>
+
+          <div class="summary-row">
+            <span class="summary-label">最近一次同步</span>
+            <span id="lastSyncTime" class="summary-muted">暂无记录</span>
+          </div>
+          <div id="lastSyncDetail" class="last-sync-detail">
+            打开 ChatGPT Team 成员页或 Google 家庭组页面即可自动识别并同步席位。
+          </div>
+        </section>
+
+        <!-- Local server URL -->
+        <section class="card card-compact">
+          <label for="serverUrlInput" class="field-label">本地服务地址（仅限本机回环）</label>
+          <div class="url-row">
+            <input
+              id="serverUrlInput"
+              type="text"
+              class="text-input"
+              placeholder="http://127.0.0.1:3845"
+              spellcheck="false"
+            />
+            <button id="saveServerBtn" type="button" class="btn-secondary">保存</button>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>
